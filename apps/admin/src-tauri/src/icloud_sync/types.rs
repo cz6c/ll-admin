@@ -27,9 +27,12 @@ pub struct IcloudSyncSettings {
   /// 为 true 时 catalog 合并 Shared Photo Library（sidecar 多 zone 枚举）
   #[serde(default)]
   pub sync_shared_library: bool,
-  /// 为 true 时共享图库仅下载本人贡献项；他人贡献标 `sync_skipped`
+  /// 为 true 时共享图库仅下载本人贡献；他人项标 sync_skipped（须 catalog 带回 contributed_by）
   #[serde(default)]
   pub sync_shared_only_own_contributions: bool,
+  /// 批量从 iCloud 移除时自动跳过近一年内资源（拍摄时间优先，否则 sortKey）
+  #[serde(default)]
+  pub batch_remove_skip_recent_year: bool,
   /// 最近一次 catalog 带回的本账号 CloudKit user recordName（PrimarySync.owner）
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub cloudkit_user_record_id: Option<String>,
@@ -48,6 +51,7 @@ impl Default for IcloudSyncSettings {
       sync_hidden_album: false,
       sync_shared_library: false,
       sync_shared_only_own_contributions: false,
+      batch_remove_skip_recent_year: false,
       cloudkit_user_record_id: None,
     }
   }
@@ -316,7 +320,7 @@ pub struct SyncAssetRow {
   /// `hidden` 表示来自 iCloud Hidden 相册（混排展示、独立落盘子目录）
   #[serde(default)]
   pub catalog_scope: String,
-  /// 跳过下载原因（`sync_skipped` 时；如 shared_other_contributor）
+  /// 跳过下载原因（`sync_skipped` 时；历史存量，当前产品不写）
   #[serde(skip_serializing_if = "Option::is_none")]
   pub skip_reason: Option<String>,
 }
@@ -339,6 +343,8 @@ pub struct IcloudSyncCloudStateSummary {
   pub download_failed: u32,
   /// 共享图库「他人贡献」跳过下载的逻辑资产数
   pub sync_skipped: u32,
+  /// SQLite 中 catalog_scope=shared 的逻辑资产数（诊断用）
+  pub shared_scope_total: u32,
   /// 最近一次 catalog 写入 assets 的时间（秒）；无记录时为 null
   #[serde(skip_serializing_if = "Option::is_none")]
   pub last_catalog_at: Option<i64>,
@@ -398,8 +404,12 @@ pub struct AssetRow {
   pub library_type: LibraryType,
   /// CloudKit zoneName；私库为 PrimarySync
   pub library_zone: String,
-  /// Shared Photo Library 贡献者 CloudKit user recordName
+  /// Shared Photo Library 贡献者 CloudKit user recordName（多贡献者时取首个，与 sidecar 一致）
   pub contributed_by: Option<String>,
+  /// sidecar `contributors` 数组 JSON；排查多贡献者 / 与 contributed_by 不一致时用
+  pub contributors_json: Option<String>,
+  /// 枚举所在 CloudKit zone 的 owner recordName（共享图库诊断）
+  pub zone_owner_record_name: Option<String>,
   /// 与 `cloud_state=sync_skipped` 配套
   pub skip_reason: Option<String>,
 }

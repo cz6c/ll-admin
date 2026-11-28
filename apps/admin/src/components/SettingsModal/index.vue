@@ -7,6 +7,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getAppSettings, hasAppAiApiKey, saveAppSettings, setAppAiApiKey, type AppSettings } from "@/api/appSettings";
+import { type AlbumSettings, getAlbumSettings } from "@/api/album";
 import { formatIcloudSyncError, getIcloudSyncSettings, saveIcloudSyncSettings } from "@/api/icloudSync";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
@@ -30,13 +31,13 @@ const form = reactive<AppSettings>({
 });
 
 const rootDir = ref("");
+const batchRemoveSkipRecentYear = ref(false);
 /** iCloud 是否合并同步 Hidden 相册（sidecar 双枚举、Rust 单 diff） */
 const syncHiddenAlbum = ref(false);
 /** iCloud 是否合并同步 Shared Photo Library */
 const syncSharedLibrary = ref(false);
-/** 共享图库仅下载本人贡献项 */
+/** 共享图库仅下载本人贡献（依赖 catalog 带回 contributed_by） */
 const syncSharedOnlyOwnContributions = ref(false);
-
 async function load() {
   if (!isTauri()) return;
   loading.value = true;
@@ -54,11 +55,12 @@ async function load() {
 
 async function loadAlbumSettings() {
   try {
-    const [albumSettings, icloudSettings] = await Promise.all([invoke<{ rootDir: string }>("album_get_settings"), getIcloudSyncSettings()]);
+    const [albumSettings, icloudSettings] = await Promise.all([getAlbumSettings(), getIcloudSyncSettings()]);
     rootDir.value = albumSettings.rootDir || "";
     syncHiddenAlbum.value = icloudSettings.syncHiddenAlbum === true;
     syncSharedLibrary.value = icloudSettings.syncSharedLibrary === true;
     syncSharedOnlyOwnContributions.value = icloudSettings.syncSharedOnlyOwnContributions === true;
+    batchRemoveSkipRecentYear.value = icloudSettings.batchRemoveSkipRecentYear === true;
   } catch (e) {
     console.error("Failed to load album settings:", e);
     if (isTauri()) {
@@ -105,17 +107,17 @@ async function saveAlbumSettings(): Promise<boolean> {
     return false;
   }
   try {
-    await invoke("album_save_settings", {
-      settings: {
-        rootDir: rootDir.value.trim()
-      }
-    });
+    const albumPayload: AlbumSettings = {
+      rootDir: rootDir.value.trim()
+    };
+    await invoke("album_save_settings", { settings: albumPayload });
     const icloudSettings = await getIcloudSyncSettings();
     await saveIcloudSyncSettings({
       ...icloudSettings,
       syncHiddenAlbum: syncHiddenAlbum.value,
       syncSharedLibrary: syncSharedLibrary.value,
-      syncSharedOnlyOwnContributions: syncSharedLibrary.value && syncSharedOnlyOwnContributions.value
+      syncSharedOnlyOwnContributions: syncSharedOnlyOwnContributions.value,
+      batchRemoveSkipRecentYear: batchRemoveSkipRecentYear.value
     });
     return true;
   } catch (e: unknown) {
@@ -229,15 +231,20 @@ watch(visible, open => {
                 </a-form-item>
 
                 <a-form-item label="同步共享图库">
-                  <a-checkbox v-model:checked="syncSharedLibrary" @change="() => (syncSharedOnlyOwnContributions = true)">
-                    一并同步 Shared Photo Library
-                  </a-checkbox>
+                  <a-checkbox v-model:checked="syncSharedLibrary"> 一并同步 Shared Photo Library </a-checkbox>
                   <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">开启后与个人图库混排展示；关闭后不再刷新，已下载文件保留</p>
                 </a-form-item>
 
-                <a-form-item v-if="syncSharedLibrary" label="共享图库去重">
-                  <a-checkbox v-model:checked="syncSharedOnlyOwnContributions">仅下载本人贡献到共享图库的照片</a-checkbox>
-                  <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">双账号互开共享时，跳过他人贡献项（抽屉标「他人共享」）</p>
+                <a-form-item label="共享图库范围">
+                  <a-checkbox v-model:checked="syncSharedOnlyOwnContributions" :disabled="!syncSharedLibrary"> 仅下载本人贡献的照片与视频 </a-checkbox>
+                  <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">他人添加的共享项将标记为「他人共享」并跳过下载</p>
+                </a-form-item>
+
+                <a-form-item label="批量下载 / 移除">
+                  <a-checkbox v-model:checked="batchRemoveSkipRecentYear">自动跳过近一年内的照片与视频</a-checkbox>
+                  <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">
+                    「批量下载」「批量移除」不展示、不可勾选近一年内项（优先拍摄时间，无则按目录排序时间）
+                  </p>
                 </a-form-item>
 
                 <a-divider orientation="left">QQ 空间同步</a-divider>

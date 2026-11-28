@@ -245,11 +245,12 @@ pub async fn icloud_sync_save_settings(
     if !apple_id.is_empty() {
       if let Ok(db_path) = db::state_db_path(&app) {
         if let Ok(conn) = db::open_db(&db_path) {
+          let policy_on = settings.sync_shared_only_own_contributions && settings.sync_shared_library;
           let _ = db::apply_shared_contributor_skip_policy(
             &conn,
             apple_id,
             settings.cloudkit_user_record_id.as_deref(),
-            settings.sync_shared_only_own_contributions && settings.sync_shared_library,
+            policy_on,
           );
           let _ = app.emit(queue::CLOUD_STATE_CHANGED_EVENT, ());
         }

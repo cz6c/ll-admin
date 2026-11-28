@@ -34,8 +34,13 @@ export interface IcloudSyncSettings {
   syncHiddenAlbum: boolean;
   /** 为 true 时 catalog 合并 Shared Photo Library */
   syncSharedLibrary: boolean;
-  /** 为 true 时共享图库仅下载本人贡献项 */
+  /**
+   * 为 true 时共享图库仅下载本人贡献；他人项标 sync_skipped
+   * @note 须 sidecar 带回 contributed_by 且刷新 catalog 后生效
+   */
   syncSharedOnlyOwnContributions?: boolean;
+  /** 为 true 时 iCloud 批量下载/移除自动跳过近一年内资源 */
+  batchRemoveSkipRecentYear?: boolean;
   /** catalog 带回的本账号 CloudKit user recordName */
   cloudkitUserRecordId?: string | null;
 }
@@ -148,7 +153,7 @@ export interface IcloudSyncSyncAssetRow {
   lastCatalogAt?: number | null;
   /** `library` | `hidden`；hidden 项混排展示并落盘 Hidden 子目录 */
   catalogScope?: string;
-  /** 跳过下载原因（如 shared_other_contributor） */
+  /** 跳过下载原因（历史存量 sync_skipped 行） */
   skipReason?: string | null;
 }
 
@@ -169,9 +174,14 @@ export interface IcloudSyncCloudStateSummary {
   lastCatalogAt?: number | null;
   /** 他人贡献共享项（策略跳过下载） */
   syncSkipped?: number;
+  /** 库内登记为共享图库的逻辑资产数 */
+  sharedScopeTotal?: number;
 }
 
 export type IcloudSyncCloudStateFilter = "all" | "cloud_only" | "synced" | "download_failed";
+
+/** 与 Rust `SKIP_REASON_SHARED_OTHER_CONTRIBUTOR` 对齐 */
+export const ICLOUD_SKIP_REASON_SHARED_OTHER_CONTRIBUTOR = "shared_other_contributor";
 
 export const ICLOUD_SYNC_PROGRESS_EVENT = "icloud-sync://progress";
 

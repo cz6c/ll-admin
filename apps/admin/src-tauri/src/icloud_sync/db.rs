@@ -1,7 +1,7 @@
 //! iCloud 同步 SQLite 断点库
-//! 职责：assets 注册表、pending/done 查询与状态更新
+//! 职责：assets 同步资源注册表、pending/done 查询与状态更新
 //! 适用：队列 catalog 落库；下载进度只在本次进程内，重启不续传
-//! @note 不看 `user_version`，也不再建 `jobs` 表。无 `assets` 才建表；已有表直接打开、不改结构。任务状态只在进程内存。
+//! @note 不看 `user_version`，也不再建 `jobs` 表。无 `assets` 才建表；已有表直接打开、只做 ADD COLUMN / 新表。任务状态只在进程内存。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -67,6 +67,8 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
       "TEXT NOT NULL DEFAULT 'PrimarySync'",
     )?;
     ensure_assets_column(conn, "contributed_by", "TEXT")?;
+    ensure_assets_column(conn, "contributors_json", "TEXT")?;
+    ensure_assets_column(conn, "zone_owner_record_name", "TEXT")?;
     ensure_assets_column(conn, "skip_reason", "TEXT")?;
   }
   Ok(())
@@ -141,6 +143,8 @@ fn create_final_schema(conn: &Connection) -> Result<(), String> {
         library_type TEXT NOT NULL DEFAULT 'private',
         library_zone TEXT NOT NULL DEFAULT 'PrimarySync',
         contributed_by TEXT,
+        contributors_json TEXT,
+        zone_owner_record_name TEXT,
         skip_reason TEXT,
         UNIQUE(apple_id, asset_id, part)
       );
@@ -291,7 +295,8 @@ pub fn load_existing_baselines(
       SELECT asset_id, part, sort_key, original_filename, media_kind,
              cpl_asset_record_name, cpl_asset_change_tag,
              capture_at, added_at, latitude, longitude,
-             catalog_scope, library_type, library_zone, contributed_by
+             catalog_scope, library_type, library_zone, contributed_by,
+             contributors_json, zone_owner_record_name
       FROM assets WHERE apple_id = ?1
       "#,
     )
@@ -324,6 +329,8 @@ pub fn load_existing_baselines(
             .get::<_, Option<String>>(13)?
             .unwrap_or_else(|| super::types::PRIMARY_SYNC_ZONE.to_string()),
           contributed_by: row.get(14)?,
+          contributors_json: row.get(15)?,
+          zone_owner_record_name: row.get(16)?,
         },
       ))
     })
@@ -369,8 +376,9 @@ pub fn apply_catalog_delta(
             part, download_status, active_job_id, cloud_state, last_catalog_at,
             cpl_asset_record_name, cpl_asset_change_tag,
             capture_at, added_at, latitude, longitude, catalog_scope,
-            library_type, library_zone, contributed_by
-          ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
+            library_type, library_zone, contributed_by,
+            contributors_json, zone_owner_record_name
+          ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)
           ON CONFLICT(apple_id, asset_id, part) DO UPDATE SET
             sort_key = excluded.sort_key,
             original_filename = excluded.original_filename,
@@ -389,7 +397,9 @@ pub fn apply_catalog_delta(
             catalog_scope = excluded.catalog_scope,
             library_type = excluded.library_type,
             library_zone = excluded.library_zone,
-            contributed_by = excluded.contributed_by
+            contributed_by = excluded.contributed_by,
+            contributors_json = excluded.contributors_json,
+            zone_owner_record_name = excluded.zone_owner_record_name
           "#,
           params![
             apple_id,
@@ -413,6 +423,8 @@ pub fn apply_catalog_delta(
             row.library_type.as_str(),
             row.library_zone,
             row.contributed_by,
+            row.contributors_json,
+            row.zone_owner_record_name,
           ],
         )
         .map_err(|e| format!("写入 added asset 失败: {e}"))?;
@@ -442,8 +454,10 @@ pub fn apply_catalog_delta(
             catalog_scope = ?14,
             library_type = ?15,
             library_zone = ?16,
-            contributed_by = ?17
-          WHERE apple_id = ?18 AND asset_id = ?19 AND part = ?20
+            contributed_by = ?17,
+            contributors_json = ?18,
+            zone_owner_record_name = ?19
+          WHERE apple_id = ?20 AND asset_id = ?21 AND part = ?22
           "#,
           params![
             row.sort_key,
@@ -463,6 +477,8 @@ pub fn apply_catalog_delta(
             row.library_type.as_str(),
             row.library_zone,
             row.contributed_by,
+            row.contributors_json,
+            row.zone_owner_record_name,
             apple_id,
             row.asset_id,
             row.part.as_str(),
@@ -485,8 +501,10 @@ pub fn apply_catalog_delta(
             catalog_scope = ?8,
             library_type = ?9,
             library_zone = ?10,
-            contributed_by = ?11
-          WHERE apple_id = ?12 AND asset_id = ?13 AND part = ?14
+            contributed_by = ?11,
+            contributors_json = ?12,
+            zone_owner_record_name = ?13
+          WHERE apple_id = ?14 AND asset_id = ?15 AND part = ?16
           "#,
           params![
             now,
@@ -500,6 +518,8 @@ pub fn apply_catalog_delta(
             row.library_type.as_str(),
             row.library_zone,
             row.contributed_by,
+            row.contributors_json,
+            row.zone_owner_record_name,
             apple_id,
             row.asset_id,
             row.part.as_str(),
@@ -518,8 +538,10 @@ pub fn apply_catalog_delta(
             added_at = ?4,
             latitude = ?5,
             longitude = ?6,
-            contributed_by = ?7
-          WHERE apple_id = ?8 AND asset_id = ?9 AND part = ?10
+            contributed_by = ?7,
+            contributors_json = ?8,
+            zone_owner_record_name = ?9
+          WHERE apple_id = ?10 AND asset_id = ?11 AND part = ?12
           "#,
           params![
             now,
@@ -529,6 +551,8 @@ pub fn apply_catalog_delta(
             row.latitude,
             row.longitude,
             row.contributed_by,
+            row.contributors_json,
+            row.zone_owner_record_name,
             apple_id,
             row.asset_id,
             row.part.as_str(),
@@ -651,9 +675,9 @@ pub fn enqueue_cloud_only_for_sync(
 }
 
 /**
- * 共享图库「仅下载本人贡献」策略。
- * @note 须在 catalog diff / reconcile 之后调用；关闭开关时还原 sync_skipped 为 cloud_only
- * @returns 本次新标为跳过的行数（不含恢复行）
+ * 共享图库「仅下载本人贡献」：仅当 `contributed_by` 明确存在且不等于本账号 CloudKit id 时标他人。
+ * @note `contributed_by` 为空不标（兼容未刷新 catalog / 主账号）；须在 catalog diff 之后调用
+ * @returns 本次新标为 sync_skipped 的行数
  */
 pub fn apply_shared_contributor_skip_policy(
   conn: &Connection,
@@ -694,7 +718,11 @@ pub fn apply_shared_contributor_skip_policy(
         AND catalog_scope = ?2
         AND cloud_state = 'sync_skipped'
         AND skip_reason = ?3
-        AND contributed_by = ?4
+        AND (
+          contributed_by IS NULL
+          OR TRIM(contributed_by) = ''
+          OR contributed_by = ?4
+        )
       "#,
       params![
         apple_id,
@@ -703,7 +731,7 @@ pub fn apply_shared_contributor_skip_policy(
         self_id,
       ],
     )
-    .map_err(|e| format!("恢复本人共享项失败: {e}"))?;
+    .map_err(|e| format!("恢复本人/未知贡献共享项失败: {e}"))?;
 
   let changed = conn
     .execute(
@@ -716,11 +744,9 @@ pub fn apply_shared_contributor_skip_policy(
       WHERE apple_id = ?1
         AND catalog_scope = ?2
         AND cloud_state IN ('cloud_only', 'modified_cloud')
-        AND (
-          contributed_by IS NULL
-          OR TRIM(contributed_by) = ''
-          OR contributed_by != ?4
-        )
+        AND contributed_by IS NOT NULL
+        AND TRIM(contributed_by) != ''
+        AND contributed_by != ?4
       "#,
       params![
         apple_id,
@@ -729,8 +755,24 @@ pub fn apply_shared_contributor_skip_policy(
         self_id,
       ],
     )
-    .map_err(|e| format!("标记他人共享项跳过失败: {e}"))?;
+    .map_err(|e| format!("标记他人共享项失败: {e}"))?;
   Ok(u32::try_from(changed).unwrap_or(0))
+}
+
+/// 按 catalog_scope 统计逻辑资产数（Live still+mov 按 asset_id 去重）
+pub fn count_logical_assets_by_catalog_scope(
+  conn: &Connection,
+  apple_id: &str,
+  scope: super::types::CatalogScope,
+) -> Result<u32, String> {
+  let count: i64 = conn
+    .query_row(
+      "SELECT COUNT(DISTINCT asset_id) FROM assets WHERE apple_id = ?1 AND catalog_scope = ?2",
+      params![apple_id, scope.as_str()],
+      |row| row.get(0),
+    )
+    .map_err(|e| format!("统计 catalog_scope 失败: {e}"))?;
+  Ok(u32::try_from(count.max(0)).unwrap_or(0))
 }
 
 /// catalog 中消失的行硬删除（覆盖模式）；进行中的云删队列行保留
@@ -1187,7 +1229,8 @@ fn list_assets_by_statuses(
            cloud_state, last_synced_at, last_catalog_at, last_error, attempt_count,
            cpl_asset_record_name, cpl_asset_change_tag,
            capture_at, added_at, latitude, longitude, catalog_scope,
-           library_type, library_zone, contributed_by, skip_reason
+           library_type, library_zone, contributed_by,
+           contributors_json, zone_owner_record_name, skip_reason
     FROM assets
     WHERE active_job_id = ?1 AND download_status IN ({placeholders})
     ORDER BY sort_key ASC,
@@ -1253,7 +1296,9 @@ fn map_asset_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AssetRow> {
       .get::<_, Option<String>>(24)?
       .unwrap_or_else(|| PRIMARY_SYNC_ZONE.to_string()),
     contributed_by: row.get(25)?,
-    skip_reason: row.get(26)?,
+    contributors_json: row.get(26)?,
+    zone_owner_record_name: row.get(27)?,
+    skip_reason: row.get(28)?,
   })
 }
 
@@ -1967,6 +2012,8 @@ mod tests {
         library_type: LibraryType::Private,
         library_zone: PRIMARY_SYNC_ZONE.to_string(),
         contributed_by: None,
+        contributors_json: None,
+        zone_owner_record_name: None,
         skip_reason: None,
       },
       AssetRow {
@@ -1996,6 +2043,8 @@ mod tests {
         library_type: LibraryType::Private,
         library_zone: PRIMARY_SYNC_ZONE.to_string(),
         contributed_by: None,
+        contributors_json: None,
+        zone_owner_record_name: None,
         skip_reason: None,
       },
     ];
@@ -2062,6 +2111,8 @@ mod tests {
         library_type: LibraryType::Private,
         library_zone: PRIMARY_SYNC_ZONE.to_string(),
         contributed_by: None,
+        contributors_json: None,
+        zone_owner_record_name: None,
         skip_reason: None,
       },
       AssetRow {
@@ -2091,6 +2142,8 @@ mod tests {
         library_type: LibraryType::Private,
         library_zone: PRIMARY_SYNC_ZONE.to_string(),
         contributed_by: None,
+        contributors_json: None,
+        zone_owner_record_name: None,
         skip_reason: None,
       },
       AssetRow {
@@ -2120,6 +2173,8 @@ mod tests {
         library_type: LibraryType::Private,
         library_zone: PRIMARY_SYNC_ZONE.to_string(),
         contributed_by: None,
+        contributors_json: None,
+        zone_owner_record_name: None,
         skip_reason: None,
       },
     ];
@@ -2214,6 +2269,8 @@ mod tests {
       library_type: LibraryType::Private,
       library_zone: PRIMARY_SYNC_ZONE.to_string(),
       contributed_by: None,
+      contributors_json: None,
+      zone_owner_record_name: None,
       skip_reason: None,
     };
     let classified = vec![(row, CatalogDeltaKind::Unchanged)];

@@ -72,6 +72,9 @@ pub struct CatalogItem {
   pub library_zone: String,
   /// Shared Photo Library 贡献者 CloudKit user recordName
   pub contributed_by: Option<String>,
+  /// sidecar contributors 数组 JSON
+  pub contributors_json: Option<String>,
+  pub zone_owner_record_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -278,6 +281,8 @@ pub fn catalog_to_asset_rows(
         library_type: item.library_type,
         library_zone: item.library_zone.clone(),
         contributed_by: item.contributed_by.clone(),
+        contributors_json: item.contributors_json.clone(),
+        zone_owner_record_name: item.zone_owner_record_name.clone(),
         skip_reason: None,
       });
     }
@@ -374,6 +379,18 @@ fn parse_catalog_items(items: &[Value]) -> Result<Vec<CatalogItem>, String> {
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+      let contributors_json = value.get("contributors").and_then(|v| {
+        if v.is_null() {
+          None
+        } else {
+          serde_json::to_string(v).ok()
+        }
+      });
+      let zone_owner_record_name = value
+        .get("zone_owner_record_name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
       Ok(CatalogItem {
         asset_id,
@@ -391,6 +408,8 @@ fn parse_catalog_items(items: &[Value]) -> Result<Vec<CatalogItem>, String> {
         library_type,
         library_zone,
         contributed_by,
+        contributors_json,
+        zone_owner_record_name,
       })
     })
     .collect()
@@ -786,8 +805,25 @@ fn persist_catalog_delta(
       }
     }
   }
-  summary.deleted =
-    mark_catalog_deletions(conn, apple_id, include_hidden, include_shared_library)?;
+  let catalog_includes_hidden = catalog_items
+    .iter()
+    .any(|i| i.catalog_scope == super::types::CatalogScope::Hidden);
+  let catalog_includes_shared = catalog_items
+    .iter()
+    .any(|i| i.catalog_scope == super::types::CatalogScope::Shared);
+  let purge_hidden_scope = include_hidden && catalog_includes_hidden;
+  let purge_shared_scope = include_shared_library && catalog_includes_shared;
+  if include_hidden && !catalog_includes_hidden {
+    log::warn!(
+      "icloud catalog: sync_hidden_album=true but 0 hidden in catalog response; skip mark deletions for hidden scope"
+    );
+  }
+  if include_shared_library && !catalog_includes_shared {
+    log::warn!(
+      "icloud catalog: sync_shared_library=true but 0 shared in catalog response; skip mark deletions for shared scope"
+    );
+  }
+  summary.deleted = mark_catalog_deletions(conn, apple_id, purge_hidden_scope, purge_shared_scope)?;
   // 本地文件缺失的 synced 行降级为 cloud_only，须在 enqueue 前完成以便本次 job 可下载
   let reconciled = reconcile_synced_missing_local_files_in_catalog(conn, apple_id)?;
   if reconciled > 0 {
@@ -796,11 +832,13 @@ fn persist_catalog_delta(
     );
   }
   let settings = load_settings(app)?;
+  let policy_on =
+    settings.sync_shared_only_own_contributions && settings.sync_shared_library;
   let skipped = apply_shared_contributor_skip_policy(
     conn,
     apple_id,
     settings.cloudkit_user_record_id.as_deref(),
-    settings.sync_shared_only_own_contributions && settings.sync_shared_library,
+    policy_on,
   )?;
   if skipped > 0 {
     log::info!(
@@ -1715,6 +1753,8 @@ mod tests {
       library_type: LibraryType::Private,
       library_zone: PRIMARY_SYNC_ZONE.to_string(),
       contributed_by: None,
+      contributors_json: None,
+      zone_owner_record_name: None,
     }
   }
 
@@ -1735,6 +1775,8 @@ mod tests {
       library_type: LibraryType::Private,
       library_zone: PRIMARY_SYNC_ZONE.to_string(),
       contributed_by: None,
+      contributors_json: None,
+      zone_owner_record_name: None,
     }
   }
 
@@ -1885,6 +1927,8 @@ mod tests {
       library_type: super::super::types::LibraryType::Private,
       library_zone: super::super::types::PRIMARY_SYNC_ZONE.to_string(),
       contributed_by: None,
+      contributors_json: None,
+      zone_owner_record_name: None,
       skip_reason: None,
     };
     upsert_catalog_assets(&conn, job_id, "user@icloud.com", std::slice::from_ref(&asset)).expect("insert");

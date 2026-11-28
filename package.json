@@ -17,7 +17,6 @@
     "dev:docs": "pnpm --dir ./apps/docs dev",
     "dev:uni": "pnpm --filter @apps/uni dev:h5",
     "dev:uni:mp": "pnpm --filter @apps/uni dev:mp-weixin",
-    "dev:uni:mp:test": "pnpm --filter @apps/uni dev:mp:test",
     "build:mp": "pnpm --filter @apps/uni build:mp",
     "setup:admin": "pnpm install --filter @apps/admin... --frozen-lockfile && pnpm --filter @llcz/common build",
     "setup:server": "pnpm install --filter @apps/server... --frozen-lockfile && pnpm --filter @llcz/common build",

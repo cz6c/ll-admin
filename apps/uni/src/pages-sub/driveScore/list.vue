@@ -8,6 +8,10 @@ import { onShow } from '@dcloudio/uni-app'
 import { useQueue } from '@wot-ui/ui'
 import { ref } from 'vue'
 import { deleteDriveScore, getDriveScoreList } from '@/api/driveScore'
+import {
+  driveScoreListSubtitle,
+  driveScoreListTotalValue,
+} from '@/utils/driveScoreDisplay'
 
 defineOptions({ name: 'DriveScoreList' })
 
@@ -82,14 +86,13 @@ function confirmDelete(item: DriveScoreRecord) {
         <wd-swipe-action v-for="item in list" :key="item.driveScoreId">
           <wd-cell
             :title="item.vehicleName"
-            :label="item.remark || '六维试驾打分'"
-            is-link
+            :label="driveScoreListSubtitle(item)"
+            :value="driveScoreListTotalValue(item)"
+            value-align="right"
+            custom-value-class="list-cell-total"
+            custom-label-class="list-cell-remark"
             @click="openDetail(item)"
-          >
-            <template #value>
-              <text class="score-value">{{ item.totalScore }}</text>
-            </template>
-          </wd-cell>
+          />
           <template #right>
             <view class="action-delete" @click="confirmDelete(item)">
               删除
@@ -138,14 +141,24 @@ function confirmDelete(item: DriveScoreRecord) {
   padding: 24rpx 0;
 }
 
-.score-value {
-  font-size: 36rpx;
+:deep(.list-cell-total) {
+  font-size: 32rpx;
   font-weight: 600;
-  color: var(--wot-primary-6, #1688ff);
+  color: var(--wot-primary-6, #1688ff) !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 备注允许多行换行，不截断 */
+:deep(.list-cell-remark) {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.45;
 }
 
 :deep(.wd-cell__right) {
   flex: 0 0 auto;
+  margin-left: 16rpx;
 }
 
 .action-delete {

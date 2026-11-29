@@ -4,6 +4,7 @@
  * 适用：右侧照片墙。同一天未排满的行不留给下一天；无拍摄时间整组「未知」
  */
 import { dateUtil } from "@llcz/common";
+import { sliceVisibleByBounds } from "./virtualPlacementSlice";
 import { ALBUM_AXIS_UNKNOWN } from "./albumYearAxis";
 import type { MediaFile } from "./types";
 
@@ -59,7 +60,7 @@ function dayMark(file: MediaFile): DayMark {
 
 /**
  * 按日分段并铺绝对坐标
- * @param files 当前已挂载年份内的媒体（升序）
+ * @param files 当前已挂载年份内的媒体（新→旧）
  */
 export function buildAlbumDayLayout(files: MediaFile[], cols: number, thumbSize: number, gap: number, headerHeight = DAY_HEADER_HEIGHT): AlbumDayLayout {
   if (files.length === 0 || cols <= 0 || thumbSize <= 0) {
@@ -141,16 +142,13 @@ export function sliceVisibleDayLayout(
   viewportHeight: number,
   bufferPx: number
 ): { sections: AlbumDaySection[]; placements: AlbumThumbPlacement[] } {
-  const top = Math.max(0, scrollY - bufferPx);
-  const bottom = scrollY + viewportHeight + bufferPx;
-  const sections = layout.sections.filter(section => {
-    const sectionBottom = section.headerTop + section.height;
-    return section.headerTop < bottom && sectionBottom > top;
-  });
-  const placements = layout.placements.filter(item => {
-    const itemBottom = item.top + item.height;
-    return item.top < bottom && itemBottom > top;
-  });
+  const sections = sliceVisibleByBounds(
+    layout.sections.map(section => ({ section, top: section.headerTop, height: section.height })),
+    scrollY,
+    viewportHeight,
+    bufferPx
+  ).map(row => row.section);
+  const placements = sliceVisibleByBounds(layout.placements, scrollY, viewportHeight, bufferPx);
   return { sections, placements };
 }
 

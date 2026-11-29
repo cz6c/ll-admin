@@ -7,7 +7,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useElementSize, useScroll } from "@vueuse/core";
+import { useVirtualScrollViewport } from "../useVirtualScrollViewport";
 import AlbumFolderGlyph from "./AlbumFolderGlyph.vue";
 import AlbumThumbCard from "./AlbumThumbCard.vue";
 import { ALBUM_LAYOUT, computeAlbumGridLayout } from "../albumLayout";
@@ -61,12 +61,17 @@ const { gridGap: GAP, gridPadding: PAD, bufferRows: BUFFER_ROWS } = ALBUM_LAYOUT
 
 const scrollEl = ref<HTMLElement | null>(null);
 const canvasEl = ref<HTMLElement | null>(null);
-const { width: containerWidth, height: viewportHeight } = useElementSize(scrollEl);
-const { y: scrollTop } = useScroll(scrollEl, { throttle: 60 });
 
 const isEmpty = computed(() => props.folders.length === 0 && props.files.length === 0);
 
 const gridItems = computed(() => buildAlbumFileGridItems(props.folders, props.files));
+
+const fileVirtualScroll = useVirtualScrollViewport(scrollEl, {
+  placementCount: computed(() => gridItems.value.length)
+});
+const containerWidth = fileVirtualScroll.viewportWidth;
+const viewportHeight = fileVirtualScroll.viewportHeight;
+const scrollTop = fileVirtualScroll.scrollTop;
 
 const gridAvailWidth = computed(() => Math.max(0, containerWidth.value - PAD * 2));
 const gridLayout = computed(() => computeAlbumGridLayout(gridAvailWidth.value));
@@ -101,12 +106,8 @@ const visibleCoverUrls = computed(() => {
 });
 
 /** 换目录 / 列表变化：滚回顶 */
-watch(gridItems, async () => {
-  await nextTick();
-  const el = scrollEl.value;
-  if (!el) return;
-  el.scrollTop = 0;
-  scrollTop.value = 0;
+watch(gridItems, () => {
+  fileVirtualScroll.scrollToTop();
 });
 
 /** 空闲单击进目录；意图内改为勾选（禁止进目录） */

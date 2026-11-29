@@ -10,8 +10,12 @@ import { useIcloudSyncJob } from "../useIcloudSyncJob";
 defineOptions({ name: "AlbumIcloudSyncFooter" });
 
 const props = defineProps<{
-  /** 本抽屉会话内固定展示底栏，直至关抽屉 */
+  /** 本页任务会话内展示底栏；关抽屉不清；用户 × 或登出可收起 */
   sessionActive: boolean;
+}>();
+
+const emit = defineEmits<{
+  dismiss: [];
 }>();
 
 const deleteRunner = useIcloudCloudDeleteRunner();
@@ -61,10 +65,19 @@ const footerDescription = computed(() =>
 const footerPercent = computed(() => (deleteRunner.showFooter.value ? deleteRunner.percent.value : progressPercent.value));
 const footerShowBar = computed(() => {
   if (deleteRunner.showFooter.value) return deleteRunner.phase.value === "running";
+  if (isDone.value && progress.value.total > 0) return true;
   return showProgressBar.value;
 });
 const footerShowPercent = computed(() => footerShowBar.value && (deleteRunner.showFooter.value ? deleteRunner.progress.value.total > 0 : progress.value.total > 0));
 const footerFailed = computed(() => (deleteRunner.showFooter.value ? deleteRunner.isFailedFooter.value : isFailed.value && !isDone.value));
+
+/** 进行中隐藏关闭；结束态可收起底栏 */
+const footerDismissible = computed(() => {
+  if (!visible.value) return false;
+  if (deleteRunner.showFooter.value) return deleteRunner.phase.value === "done";
+  if (isCataloging.value || isCatalogTask.value) return false;
+  return isDone.value || isFailed.value || jobAccountMismatch.value;
+});
 </script>
 
 <template>
@@ -77,5 +90,7 @@ const footerFailed = computed(() => (deleteRunner.showFooter.value ? deleteRunne
     :show-percent="footerShowPercent"
     :progress-stats-text="progressStatsText"
     :is-failed="footerFailed"
+    :show-dismiss="footerDismissible"
+    @dismiss="emit('dismiss')"
   />
 </template>

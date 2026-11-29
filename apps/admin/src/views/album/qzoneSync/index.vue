@@ -46,7 +46,7 @@ defineOptions({ name: "AlbumQzoneSync" });
 const UNKNOWN_DAY = "__unknown__";
 
 /** 工具栏禁用提示（与 useCloudSyncIntent 默认文案一致） */
-const TASK_BUSY_HINT = "有任务进行中，请取消或等待结束后再操作";
+const TASK_BUSY_HINT = "有任务进行中，请等待完成后再操作";
 
 const drawerOpen = ref(false);
 const loggedIn = ref(false);
@@ -70,7 +70,19 @@ const photoScrollRef = ref<HTMLElement | null>(null);
 const selectedIds = ref<Set<string>>(new Set());
 const deletingCloud = ref(false);
 const deleteRunner = useQzoneCloudDeleteRunner();
+/** 底栏与任务绑定；关抽屉不收起 */
 const footerSessionActive = ref(false);
+
+function syncQzoneFooterSessionWithJob() {
+  if (deleteRunner.isRunning.value || deleteRunner.showFooter.value) {
+    footerSessionActive.value = true;
+    return;
+  }
+  const status = job.value.status;
+  if (starting.value || status === "downloading" || status === "paused" || status === "done" || status === "failed") {
+    footerSessionActive.value = true;
+  }
+}
 const uploadingAlbum = ref(false);
 
 const qzoneJobHooks: UseQzoneSyncJobOptions = {};
@@ -91,10 +103,14 @@ const {
 const canManageCloudSpace = computed(() => {
   if (busy.value) return false;
   if (deleteRunner.isRunning.value) return false;
-  if (footerSessionActive.value && deleteRunner.phase.value === "done") return false;
-  if (footerSessionActive.value && (job.value.status === "done" || job.value.status === "failed")) return false;
+  if (starting.value) return false;
   return true;
 });
+
+function onDismissSyncFooter() {
+  footerSessionActive.value = false;
+  if (deleteRunner.phase.value === "done") deleteRunner.reset();
+}
 
 const photoPaneBusy = computed(() => photosLoading.value || job.value.status === "cataloging");
 
@@ -126,16 +142,44 @@ function photoCloudState(photo: QzonePhotoView): string {
   return photo.downloaded ? "synced" : "cloud_only";
 }
 
+function qzonePhotoTimeSortKey(photo: QzonePhotoView): number | null {
+  const raw = photo.captureAt?.trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw);
+    return n > 1e12 ? n : n * 1000;
+  }
+  const d = dayjs(raw);
+  return d.isValid() ? d.valueOf() : null;
+}
+
+/** 抽屉列表：拍摄时间新→旧；无时间沉底 */
+function sortQzonePhotosNewestFirst(list: QzonePhotoView[]): QzonePhotoView[] {
+  return [...list].sort((a, b) => {
+    const ta = qzonePhotoTimeSortKey(a);
+    const tb = qzonePhotoTimeSortKey(b);
+    if (ta != null && tb != null) {
+      if (ta !== tb) return tb - ta;
+      return a.assetId.localeCompare(b.assetId);
+    }
+    if (ta != null) return -1;
+    if (tb != null) return 1;
+    return a.assetId.localeCompare(b.assetId);
+  });
+}
+
 /** 意图下筛态：对齐 iCloud — 下载=待下载|失败；移除=已下载；空闲=全部 */
 const displayPhotos = computed(() => {
+  let list = photos.value;
   if (intent.value === "download") {
-    return photos.value.filter(p => {
+    list = list.filter(p => {
       const s = photoCloudState(p);
       return s === "cloud_only" || s === "download_failed";
     });
+  } else if (intent.value === "delete") {
+    list = list.filter(p => photoCloudState(p) === "synced");
   }
-  if (intent.value === "delete") return photos.value.filter(p => photoCloudState(p) === "synced");
-  return photos.value;
+  return sortQzonePhotosNewestFirst(list);
 });
 
 function isSelected(assetId: string) {
@@ -706,9 +750,7 @@ onBeforeUnmount(() => {
 watch(drawerOpen, open => {
   if (!isTauri()) return;
   if (open) {
-    if (job.value.status === "downloading" || job.value.status === "paused" || job.value.status === "failed") {
-      footerSessionActive.value = true;
-    }
+    syncQzoneFooterSessionWithJob();
     // 关抽屉再开：保留已加载相册/宫格，不重拉；仅未登录或首开无数据时取数
     if (loggedIn.value) {
       if (!albums.value.length) void loadAlbums();
@@ -720,19 +762,20 @@ watch(drawerOpen, open => {
     }
     void refreshJob();
   } else {
-    footerSessionActive.value = false;
-    deleteRunner.reset();
     stopQrPoll();
-    if (intent.value) exitIntent();
   }
 });
+
+watch(
+  () => [job.value.status, starting.value, deleteRunner.phase.value] as const,
+  () => syncQzoneFooterSessionWithJob()
+);
 </script>
 
 <template>
   <SyncFabShell
     v-model:drawer-open="drawerOpen"
-    storage-key="album.qzoneSyncFab.pos"
-    default-edge="left"
+    :fab-stack-index="0"
     drawer-title="QQ 空间同步"
     drawer-class="qzone-sync-drawer"
   >
@@ -918,7 +961,7 @@ watch(drawerOpen, open => {
         </section>
       </div>
 
-      <QzoneSyncFooter :job="job" :session-active="footerSessionActive" :starting="starting" />
+      <QzoneSyncFooter :job="job" :session-active="footerSessionActive" :starting="starting" @dismiss="onDismissSyncFooter" />
     </div>
   </SyncFabShell>
 </template>

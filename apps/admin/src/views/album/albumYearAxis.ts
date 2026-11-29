@@ -1,6 +1,6 @@
 /**
  * 相册年份导航锚点
- * 职责：把已按拍摄时间升序的媒体切成年份起点；提供首屏最新年、邻年扩展
+ * 职责：把已按拍摄时间降序（新→旧）的媒体切成年份起点；提供首屏最新年、邻年扩展
  * 适用：本地相册左侧轴与右侧按年窗口挂载。无拍摄时间的归入「未知」并沉在末尾
  */
 import { dateUtil } from "@llcz/common";
@@ -33,7 +33,7 @@ function yearLabel(key: string): string {
 
 /**
  * 按列表顺序扫一遍，同年合并成一个锚点
- * @param files 必须已是拍摄时间升序，未知沉底
+ * @param files 必须已是拍摄时间降序，未知沉底
  */
 export function buildAlbumYearAxis(files: MediaFile[]): AlbumAxisYear[] {
   const years: AlbumAxisYear[] = [];
@@ -49,14 +49,13 @@ export function buildAlbumYearAxis(files: MediaFile[]): AlbumAxisYear[] {
 
 /**
  * 首屏年份：有日历年则取最新一年；否则「未知」
- * 列表已升序，最后一个非未知即最新
+ * 列表已降序，第一个非未知即最新
  */
 export function pickLatestYearKey(years: AlbumAxisYear[]): string {
-  for (let i = years.length - 1; i >= 0; i -= 1) {
-    const key = years[i]?.key;
-    if (key && key !== ALBUM_AXIS_UNKNOWN) return key;
+  for (const year of years) {
+    if (year.key !== ALBUM_AXIS_UNKNOWN) return year.key;
   }
-  return years[years.length - 1]?.key ?? "";
+  return years[0]?.key ?? "";
 }
 
 /** 邻年；到头返回 null */

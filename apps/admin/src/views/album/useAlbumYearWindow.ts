@@ -1,10 +1,18 @@
 /**
  * 相册右侧按年窗口挂载
- * 职责：首屏只挂最新年、滚到顶/底扩邻年、点轴/上下键切年、钉底与 scroll 补偿
+ * 职责：首屏只挂最新年、滚到顶/底扩邻年、点轴/上下键切年、scroll 补偿
+ * @note 列表新→旧，重载后滚顶即可见最新；边缘向下扩更早年
  * 适用：album/index.vue；discover 仍全库，本模块只管已挂载 yearKeys
  */
 import type { ComputedRef, Ref } from "vue";
-import { albumYearKey, neighborYearKey, pickLatestYearKey, stepAlbumYear, type AlbumAxisYear } from "./albumYearAxis";
+import {
+  ALBUM_AXIS_UNKNOWN,
+  albumYearKey,
+  neighborYearKey,
+  pickLatestYearKey,
+  stepAlbumYear,
+  type AlbumAxisYear
+} from "./albumYearAxis";
 import { findThumbPlacement, isThumbPlacementInViewport, type AlbumDayLayout } from "./albumDayLayout";
 import type { MediaFile } from "./types";
 
@@ -22,7 +30,6 @@ export interface UseAlbumYearWindowOptions {
   scrollEl: Ref<HTMLElement | null>;
   scrollTop: Ref<number>;
   viewportHeight: Ref<number>;
-  totalHeight: ComputedRef<number>;
   /** 图库筛选变化时重置窗口；null=全部图库 */
   libraryFilter: Ref<string | null>;
   /** 改拍摄时间 / 灯箱 / 重复清理打开时忽略年份快捷键 */
@@ -47,7 +54,6 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
     scrollEl,
     scrollTop,
     viewportHeight,
-    totalHeight,
     libraryFilter,
     captureRewriteOpen,
     viewerOpen,
@@ -55,41 +61,61 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
     activeYearKey
   } = options;
 
-  /** 扫完/筛完/点最新年时钉在底部；往上扩年时关掉，避免把视口拽走 */
-  let preferBottom = true;
   /** 邻年挂载中，避免滚动边缘连触发 */
   let yearLoadLocked = false;
   /** 程序化滚底后短暂忽略边缘扩年，避免首屏钉底立刻挂上下一年 */
   let suppressEdgeUntil = 0;
+  function sortLoadedYearKeysAsc(keys: string[]): string[] {
+    return [...keys].sort((a, b) => {
+      if (a === ALBUM_AXIS_UNKNOWN) return 1;
+      if (b === ALBUM_AXIS_UNKNOWN) return -1;
+      return a.localeCompare(b);
+    });
+  }
 
-  /**
-   * 重置为只挂最新一年并滚到底
-   * 扫描完成或图库筛选变化时调用
-   */
+  /** 只挂最新一年；不滚屏（筛图库、轴变化等） */
   function resetYearWindowToLatest() {
     const latest = pickLatestYearKey(yearAxis.value);
     loadedYearKeys.value = latest ? [latest] : [];
-    preferBottom = true;
-    scrollAlbumToBottom();
   }
 
-  /** 滚到最新一端 */
-  function scrollAlbumToBottom() {
-    suppressEdgeUntil = Date.now() + 500;
-    const apply = () => {
-      const el = scrollEl.value;
-      if (!el) return;
-      const max = Math.max(0, el.scrollHeight - el.clientHeight);
-      el.scrollTop = max;
-      scrollTop.value = max;
-    };
+  /** 全库数据重载后：挂最新年并滚顶（新内容在列表顶部） */
+  function onGalleryDataReloaded() {
+    resetYearWindowToLatest();
+    scrollAlbumToTop();
+  }
+
+  function applyScrollWithClamp(next: number): boolean {
+    const el = scrollEl.value;
+    if (!el || el.clientHeight <= 0) return false;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    const clamped = Math.min(max, Math.max(0, next));
+    el.scrollTop = clamped;
+    scrollTop.value = clamped;
+    return true;
+  }
+
+  function scheduleScrollApply(apply: () => boolean) {
     nextTick(() => {
-      apply();
+      if (apply()) return;
       requestAnimationFrame(() => {
-        apply();
+        if (apply()) return;
         requestAnimationFrame(apply);
       });
     });
+  }
+
+  /**
+   * 图库 scroll 容器 v-if 重挂（如切文件模式再回来）
+   * @param restoreScrollTop 离开图库前记录的 scrollTop；无记忆则不滚屏
+   */
+  function onGalleryScrollHostRemount(restoreScrollTop?: number | null) {
+    suppressEdgeUntil = Date.now() + 500;
+
+    if (restoreScrollTop == null || !Number.isFinite(restoreScrollTop)) return;
+
+    const target = restoreScrollTop;
+    scheduleScrollApply(() => applyScrollWithClamp(target));
   }
 
   function scrollAlbumToTop() {
@@ -102,7 +128,6 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
 
   /** 按布局坐标滚到缩略图，尽量居中 */
   function scrollToThumbPlacement(top: number, height: number) {
-    preferBottom = false;
     suppressEdgeUntil = Date.now() + 500;
     const el = scrollEl.value;
     if (!el) return;
@@ -124,7 +149,6 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
     const yearKey = albumYearKey(file);
     const yearAlreadyLoaded = loadedYearKeys.value.includes(yearKey);
     if (!yearAlreadyLoaded) {
-      preferBottom = false;
       loadedYearKeys.value = [yearKey];
     }
     await nextTick();
@@ -142,31 +166,25 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
   }
 
   /**
-   * 点击 / 键盘切到某年：只挂该年
-   * 最新一年钉底，其它年从该年第一天顶起
+   * 点击 / 键盘切到某年：只挂该年，滚到该年段顶部
    */
   function focusYear(yearKey: string) {
     if (!yearKey || !yearAxis.value.some(year => year.key === yearKey)) return;
-    const latest = pickLatestYearKey(yearAxis.value);
     loadedYearKeys.value = [yearKey];
-    preferBottom = yearKey === latest;
-    nextTick(() => {
-      if (preferBottom) scrollAlbumToBottom();
-      else scrollAlbumToTop();
-    });
+    nextTick(() => scrollAlbumToTop());
   }
 
-  /** 往上：在已挂载窗口顶部插入更早一年，并补偿 scrollTop */
-  async function loadPrevYear() {
+  /** 顶缘：向列表上方挂更新的一年，并补偿 scrollTop */
+  async function loadNewerYearAtTop() {
     if (yearLoadLocked) return;
-    const first = loadedYearKeys.value[0];
-    if (!first) return;
-    const prev = neighborYearKey(yearAxis.value, first, -1);
-    if (!prev || loadedYearKeys.value.includes(prev)) return;
+    const keys = sortLoadedYearKeysAsc(loadedYearKeys.value);
+    const newest = keys[keys.length - 1];
+    if (!newest) return;
+    const newer = neighborYearKey(yearAxis.value, newest, -1);
+    if (!newer || loadedYearKeys.value.includes(newer)) return;
     yearLoadLocked = true;
-    preferBottom = false;
     const beforeHeight = dayLayout.value.totalHeight;
-    loadedYearKeys.value = [prev, ...loadedYearKeys.value];
+    loadedYearKeys.value = sortLoadedYearKeysAsc([...loadedYearKeys.value, newer]);
     await nextTick();
     const added = dayLayout.value.totalHeight - beforeHeight;
     const el = scrollEl.value;
@@ -177,16 +195,16 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
     yearLoadLocked = false;
   }
 
-  /** 往下：在窗口底部接上更晚一年（或未知） */
-  async function loadNextYear() {
+  /** 底缘：向列表下方挂更旧的一年 */
+  async function loadOlderYearAtBottom() {
     if (yearLoadLocked) return;
-    const last = loadedYearKeys.value[loadedYearKeys.value.length - 1];
-    if (!last) return;
-    const next = neighborYearKey(yearAxis.value, last, 1);
-    if (!next || loadedYearKeys.value.includes(next)) return;
+    const keys = sortLoadedYearKeysAsc(loadedYearKeys.value);
+    const oldest = keys[0];
+    if (!oldest) return;
+    const older = neighborYearKey(yearAxis.value, oldest, 1);
+    if (!older || loadedYearKeys.value.includes(older)) return;
     yearLoadLocked = true;
-    preferBottom = false;
-    loadedYearKeys.value = [...loadedYearKeys.value, next];
+    loadedYearKeys.value = sortLoadedYearKeysAsc([older, ...loadedYearKeys.value]);
     await nextTick();
     yearLoadLocked = false;
   }
@@ -229,27 +247,23 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
     else if (kept.length !== loadedYearKeys.value.length) loadedYearKeys.value = kept;
   });
 
-  /** 首帧高度为 0 时钉底；扩年时 preferBottom=false 不抢视口 */
-  watch([totalHeight, viewportHeight], () => {
-    if (!preferBottom || totalHeight.value <= 0) return;
-    scrollAlbumToBottom();
-  });
-
   /** 滚到顶/底挂邻年 */
   watch(scrollTop, () => {
     const el = scrollEl.value;
     if (!el || yearLoadLocked || displayFiles.value.length === 0) return;
     if (Date.now() < suppressEdgeUntil) return;
-    if (scrollTop.value <= ALBUM_YEAR_EDGE_PX) void loadPrevYear();
+    if (scrollTop.value <= ALBUM_YEAR_EDGE_PX) void loadNewerYearAtTop();
     const distanceBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceBottom <= ALBUM_YEAR_EDGE_PX) void loadNextYear();
+    if (distanceBottom <= ALBUM_YEAR_EDGE_PX) void loadOlderYearAtBottom();
   });
 
   return {
     resetYearWindowToLatest,
+    onGalleryDataReloaded,
     focusYear,
     revealFilePath,
     onAlbumYearKey,
+    onGalleryScrollHostRemount,
     yearEdgePx: ALBUM_YEAR_EDGE_PX
   };
 }

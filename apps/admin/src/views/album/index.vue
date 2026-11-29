@@ -12,7 +12,6 @@ import { dateUtil } from "@llcz/common";
 import { deleteAlbumLocal, getAlbumSettings, revealAlbumInExplorer, type AlbumPathRename } from "@/api/album";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
-import { useElementSize, useScroll } from "@vueuse/core";
 import AlbumThumbCard from "./components/AlbumThumbCard.vue";
 import AlbumFileBrowser from "./components/AlbumFileBrowser.vue";
 import AlbumYearAxis from "./components/AlbumYearAxis.vue";
@@ -38,6 +37,7 @@ import { ALBUM_LAYOUT, computeAlbumGridLayout } from "./albumLayout";
 import { useAlbumModeSelect, type AlbumViewMode } from "./useAlbumModeSelect";
 import { useAlbumScan } from "./useAlbumScan";
 import { ALBUM_YEAR_EDGE_PX, useAlbumYearWindow } from "./useAlbumYearWindow";
+import { useVirtualScrollViewport } from "./useVirtualScrollViewport";
 import type { MediaFile, MediaGroup } from "./types";
 
 defineOptions({ name: "AlbumGallery" });
@@ -81,7 +81,7 @@ watch(
 );
 const captureRewriteOpen = ref(false);
 /**
- * 右侧已挂载的年份（升序）
+ * 右侧已挂载的年份（升序存储；列表展示新→旧）
  * discover 仍全库；宫格只渲染这些年。首屏只有最新一年
  */
 const loadedYearKeys = ref<string[]>([]);
@@ -121,13 +121,13 @@ function matchesGalleryFilter(file: MediaFile): boolean {
   return matchesLibrary(file, libraryFilter.value);
 }
 
-/** 图库过滤 + 拍摄时间升序旧→新；无拍摄时间沉底再比文件名 */
+/** 图库过滤 + 拍摄时间降序新→旧；无拍摄时间沉底再比文件名 */
 const filteredFiles = computed<MediaFile[]>(() => {
   return [...allMediaFiles.value].filter(matchesGalleryFilter).sort((a, b) => {
     const ta = mediaTimeSortKey(a);
     const tb = mediaTimeSortKey(b);
     if (ta != null && tb != null) {
-      if (ta !== tb) return ta - tb;
+      if (ta !== tb) return tb - ta;
       return a.name.localeCompare(b.name);
     }
     if (ta != null) return -1;
@@ -220,8 +220,10 @@ async function openAlbumSettingsFromEmpty() {
 
 // ===== 按日分组虚拟滚动：只挂已加载年份；边缘再扩邻年 =====
 const scrollEl = ref<HTMLElement | null>(null);
-const { width: containerWidth, height: viewportHeight } = useElementSize(scrollEl);
-const { y: scrollTop } = useScroll(scrollEl, { throttle: 60 });
+const galleryVirtualScroll = useVirtualScrollViewport(scrollEl);
+const containerWidth = galleryVirtualScroll.viewportWidth;
+const viewportHeight = galleryVirtualScroll.viewportHeight;
+const scrollTop = galleryVirtualScroll.scrollTop;
 
 /** 右侧照片墙内容区宽度 − 左右 padding；左侧年份轴在 scroll 外面，不占这份宽度 */
 const gridAvailWidth = computed(() => Math.max(0, containerWidth.value - GRID_PADDING * 2));
@@ -246,7 +248,7 @@ const activeYearKey = computed(() => findDaySectionAt(dayLayout.value, scrollTop
 
 const viewerOpen = computed(() => !!viewerState.value);
 
-const { resetYearWindowToLatest, focusYear, revealFilePath, onAlbumYearKey } = useAlbumYearWindow({
+const { onGalleryDataReloaded, focusYear, revealFilePath, onAlbumYearKey, onGalleryScrollHostRemount } = useAlbumYearWindow({
   loadedYearKeys,
   yearAxis,
   dayLayout,
@@ -255,7 +257,6 @@ const { resetYearWindowToLatest, focusYear, revealFilePath, onAlbumYearKey } = u
   scrollEl,
   scrollTop,
   viewportHeight,
-  totalHeight,
   libraryFilter,
   captureRewriteOpen,
   viewerOpen,
@@ -268,7 +269,7 @@ const { loading, error, scanProgressPercent, scanProgressLabel, thumbsGenerating
     rootDir,
     groups,
     pathIndex,
-    onScanComplete: resetYearWindowToLatest
+    onScanComplete: onGalleryDataReloaded
   });
 
 /** 文件模式框选用：子组件回传全量格子坐标 */
@@ -306,14 +307,25 @@ const {
   cwdFiles
 });
 
+/** 离开图库前记录滚动，避免 v-if 重挂后多次钉底导致位置漂移 */
+let galleryScrollBeforeFiles: number | null = null;
+
 /** 模式切换：记忆偏好并清空意图 */
-watch(viewMode, mode => {
+watch(viewMode, (mode, prev) => {
   try {
     localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
   } catch {
     /* 隐私模式等写失败可忽略 */
   }
   exitIntent();
+  if (prev === "gallery" && mode === "files") {
+    galleryScrollBeforeFiles = scrollTop.value;
+  }
+  if (mode === "gallery") {
+    const restore = galleryScrollBeforeFiles;
+    galleryScrollBeforeFiles = null;
+    onGalleryScrollHostRemount(restore);
+  }
 });
 
 /** 换图库清空勾选，避免跨库误改 / 误删 */

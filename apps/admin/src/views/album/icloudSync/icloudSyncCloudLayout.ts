@@ -4,6 +4,8 @@
  * 适用：IcloudSyncFab（方案 3：全量轻量元数据 + 虚拟 DOM）
  */
 
+import { sliceVisibleByBounds } from "../virtualPlacementSlice";
+
 /** 与抽屉 `.cloud-grid` 历史 minmax(112px) 对齐 */
 export const ICLOUD_CLOUD_GRID = {
   minCell: 112,
@@ -80,10 +82,7 @@ export function sliceVisibleIcloudCloudPlacements<T>(
   viewportHeight: number,
   bufferPx: number
 ): IcloudCloudPlacement<T>[] {
-  if (placements.length === 0 || viewportHeight <= 0) return [];
-  const top = Math.max(0, scrollY - bufferPx);
-  const bottom = scrollY + viewportHeight + bufferPx;
-  return placements.filter(p => p.top < bottom && p.top + p.height > top);
+  return sliceVisibleByBounds(placements, scrollY, viewportHeight, bufferPx);
 }
 
 /**

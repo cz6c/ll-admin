@@ -15,6 +15,10 @@ const props = defineProps<{
   starting?: boolean;
 }>();
 
+const emit = defineEmits<{
+  dismiss: [];
+}>();
+
 const deleteRunner = useQzoneCloudDeleteRunner();
 
 const showDownloadFooter = computed(() => {
@@ -85,6 +89,12 @@ const footerShowPercent = computed(
 const footerFailed = computed(() =>
   deleteRunner.showFooter.value ? deleteRunner.isFailedFooter.value : props.job.status === "failed"
 );
+
+const footerDismissible = computed(() => {
+  if (!visible.value) return false;
+  if (deleteRunner.showFooter.value) return deleteRunner.phase.value === "done";
+  return props.job.status === "done" || props.job.status === "failed";
+});
 </script>
 
 <template>
@@ -97,5 +107,7 @@ const footerFailed = computed(() =>
     :show-percent="footerShowPercent"
     :progress-stats-text="progressStatsText"
     :is-failed="footerFailed"
+    :show-dismiss="footerDismissible"
+    @dismiss="emit('dismiss')"
   />
 </template>

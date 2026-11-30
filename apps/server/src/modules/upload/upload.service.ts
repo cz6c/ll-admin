@@ -388,10 +388,4 @@ export class UploadService {
     }
   }
 
-  /**
-   * 旧 COS 客户端直传授权：一期仅服务端代传七牛，此接口保留路径但明确废弃
-   */
-  getAuthorization(_Key: string) {
-    return ResultData.fail(500, "已改为服务端代传七牛，客户端 COS 授权接口已废弃，请使用 POST /common/upload");
-  }
 }

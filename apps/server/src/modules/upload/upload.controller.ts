@@ -95,18 +95,4 @@ export class UploadController {
     return this.uploadService.getChunkUploadResult(query.uploadId);
   }
 
-  /**
-   * 获取cos授权
-   * @param query
-   */
-  @ApiOperation({
-    summary: "获取cos上传密钥（已废弃：一期改为服务端代传七牛）"
-  })
-  @ApiBody({
-    required: true
-  })
-  @Get("/cos/authorization")
-  getAuthorization(@Query() query: { key: string }) {
-    return this.uploadService.getAuthorization(query.key);
-  }
 }

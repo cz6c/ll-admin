@@ -1,28 +1,24 @@
 <!--
   双云同步 FAB 共享壳
-  职责：可拖 FAB（位姿 localStorage / CS 顶栏避让）+ Drawer
+  职责：相册页左下角固定入口 + 右侧 Drawer
   适用：IcloudSyncFab / QzoneSyncFab；业务 Panel、删云、框选逻辑留在调用方
-  @note 默认落点 left=左下（QQ）、right=右下（iCloud），避免两球叠在一起
+  @note fabStackIndex：0=贴底，1=在其上叠一颗；双云均固定左下，避免拖拽与点击冲突
   @note 同步抽屉不提供灯箱（能力不完整：非大图且无实况/视频），预览请用本地相册
 -->
 <script setup lang="ts">
-import { useDraggable, useEventListener } from "@vueuse/core";
-
 const props = withDefaults(
   defineProps<{
-    /** localStorage 键；各云独立，勿共用 */
-    storageKey: string;
-    /** 无存档时的默认边：left=左下，right=右下 */
-    defaultEdge?: "left" | "right";
     drawerTitle: string;
     /** 追加到壳层 class `sync-fab-drawer` 之后 */
     drawerClass?: string;
     drawerWidth?: number;
+    /** 左下纵向叠放序：0 最靠下（QQ），1 在其上（iCloud） */
+    fabStackIndex?: number;
   }>(),
   {
-    defaultEdge: "right",
     drawerClass: "",
-    drawerWidth: 1024
+    drawerWidth: 1024,
+    fabStackIndex: 0
   }
 );
 
@@ -31,105 +27,17 @@ defineOptions({ name: "AlbumSyncFabShell" });
 const drawerOpen = defineModel<boolean>("drawerOpen", { default: false });
 
 const FAB_SIZE_PX = 58;
-const FAB_EDGE_MARGIN_PX = 8;
-const FAB_DRAG_CLICK_THRESHOLD_PX = 12;
+const FAB_STACK_GAP_PX = 8;
+const FAB_INSET_PX = 6;
 
-const fabRootRef = ref<HTMLElement | null>(null);
-/** 本轮拖动位移超阈值时不当作点击；打开抽屉改在 pointerup（避免 click 被吞） */
-let fabDragOrigin = { x: 0, y: 0 };
-let fabDragMoved = false;
+const fabRootStyle = computed(() => ({
+  left: `${FAB_INSET_PX}px`,
+  bottom: `${FAB_INSET_PX + props.fabStackIndex * (FAB_SIZE_PX + FAB_STACK_GAP_PX)}px`
+}));
 
-/** CS 顶栏高度（Web 为 0）；拖动上界须避开 CsToolsBar */
-function csShellBarHeightPx(): number {
-  if (typeof document === "undefined") return 0;
-  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--cs-shell-bar-height")) || 0;
+function openDrawerFromFab() {
+  drawerOpen.value = true;
 }
-
-function clampFabPos(x: number, y: number): { x: number; y: number } {
-  if (typeof window === "undefined") return { x, y };
-  const minY = csShellBarHeightPx() + FAB_EDGE_MARGIN_PX;
-  const maxX = Math.max(FAB_EDGE_MARGIN_PX, window.innerWidth - FAB_SIZE_PX - FAB_EDGE_MARGIN_PX);
-  const maxY = Math.max(minY, window.innerHeight - FAB_SIZE_PX - FAB_EDGE_MARGIN_PX);
-  return {
-    x: Math.min(Math.max(FAB_EDGE_MARGIN_PX, x), maxX),
-    y: Math.min(Math.max(minY, y), maxY)
-  };
-}
-
-function defaultFabPos(): { x: number; y: number } {
-  if (typeof window === "undefined") {
-    return props.defaultEdge === "left" ? { x: 24, y: 200 } : { x: 24, y: 24 };
-  }
-  if (props.defaultEdge === "left") {
-    return clampFabPos(24, window.innerHeight - FAB_SIZE_PX - 24);
-  }
-  return clampFabPos(window.innerWidth - FAB_SIZE_PX - 24, window.innerHeight - FAB_SIZE_PX - 24);
-}
-
-function readStoredFabPos(): { x: number; y: number } {
-  try {
-    const raw = localStorage.getItem(props.storageKey);
-    if (!raw) return defaultFabPos();
-    const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
-    if (typeof parsed.x !== "number" || typeof parsed.y !== "number") return defaultFabPos();
-    return clampFabPos(parsed.x, parsed.y);
-  } catch {
-    return defaultFabPos();
-  }
-}
-
-function persistFabPos(x: number, y: number) {
-  try {
-    localStorage.setItem(props.storageKey, JSON.stringify({ x, y }));
-  } catch {
-    /* 隐私模式 / 配额满时忽略 */
-  }
-}
-
-const {
-  x: fabX,
-  y: fabY,
-  style: fabDragStyle,
-  isDragging: fabDragging
-} = useDraggable(fabRootRef, {
-  initialValue: typeof window !== "undefined" ? readStoredFabPos() : defaultFabPos(),
-  preventDefault: false,
-  onStart(pos) {
-    fabDragMoved = false;
-    fabDragOrigin = { x: pos.x, y: pos.y };
-  },
-  onMove(pos) {
-    const next = clampFabPos(pos.x, pos.y);
-    if (next.x !== pos.x || next.y !== pos.y) {
-      fabX.value = next.x;
-      fabY.value = next.y;
-    }
-    if (Math.abs(pos.x - fabDragOrigin.x) > FAB_DRAG_CLICK_THRESHOLD_PX || Math.abs(pos.y - fabDragOrigin.y) > FAB_DRAG_CLICK_THRESHOLD_PX) {
-      fabDragMoved = true;
-    }
-  },
-  onEnd(pos) {
-    const next = clampFabPos(pos.x, pos.y);
-    fabX.value = next.x;
-    fabY.value = next.y;
-    persistFabPos(next.x, next.y);
-    if (!fabDragMoved) {
-      drawerOpen.value = true;
-    }
-  }
-});
-
-useEventListener(window, "resize", () => {
-  const next = clampFabPos(fabX.value, fabY.value);
-  fabX.value = next.x;
-  fabY.value = next.y;
-});
-
-onMounted(() => {
-  const next = readStoredFabPos();
-  fabX.value = next.x;
-  fabY.value = next.y;
-});
 
 const mergedDrawerClass = computed(() => {
   const extra = props.drawerClass?.trim();
@@ -138,9 +46,8 @@ const mergedDrawerClass = computed(() => {
 </script>
 
 <template>
-  <!-- fab 槽由调用方提供整颗按钮，保留各自状态色 / 图标样式 -->
-  <div ref="fabRootRef" class="fab-root" :class="{ 'is-dragging': fabDragging }" :style="fabDragStyle">
-    <slot name="fab" :dragging="fabDragging" />
+  <div class="fab-root" :style="fabRootStyle" @click="openDrawerFromFab">
+    <slot name="fab" />
   </div>
 
   <a-drawer
@@ -167,15 +74,9 @@ const mergedDrawerClass = computed(() => {
   align-items: center;
   gap: 4px;
   pointer-events: auto;
-  touch-action: none;
-  user-select: none;
-  cursor: grab;
-  &.is-dragging {
-    cursor: grabbing;
-    :deep(.fab-btn) {
-      transition: none;
-      transform: none;
-    }
+  cursor: pointer;
+  :deep(.fab-btn) {
+    pointer-events: none;
   }
 }
 </style>

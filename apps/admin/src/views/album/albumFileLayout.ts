@@ -4,6 +4,7 @@
  * 适用：AlbumFileBrowser；单元格统一高度（方图+文案），文件夹字形在格内自适配
  */
 
+import { sliceVisibleByBounds } from "./virtualPlacementSlice";
 import { ALBUM_LAYOUT } from "./albumLayout";
 import type { AlbumFileFolder } from "./albumFileBrowser";
 import type { MediaFile } from "./types";
@@ -100,13 +101,7 @@ export function sliceVisibleFilePlacements(
   viewportHeight: number,
   bufferPx: number
 ): AlbumFilePlacement[] {
-  if (placements.length === 0 || viewportHeight <= 0) return [];
-  const top = Math.max(0, scrollY - bufferPx);
-  const bottom = scrollY + viewportHeight + bufferPx;
-  return placements.filter(item => {
-    const itemBottom = item.top + item.height;
-    return item.top < bottom && itemBottom > top;
-  });
+  return sliceVisibleByBounds(placements, scrollY, viewportHeight, bufferPx);
 }
 
 /**

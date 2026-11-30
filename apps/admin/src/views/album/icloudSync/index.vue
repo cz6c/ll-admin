@@ -1,6 +1,6 @@
 <!--
   iCloud 同步模块入口（原 IcloudSyncFab）
-  职责：右下角 FAB；抽屉工具栏 + 宫格四态；意图先行（下载/移除）；忙时底栏进度
+  职责：相册左下固定 FAB（叠于 QQ 之上）；抽屉工具栏 + 宫格四态；意图先行（下载/移除）；忙时底栏进度
   主流程：hydrate → FAB → 工具栏（批量下载 / 移除 + 刷新）→ 宫格；
   意图：点功能 → 筛态 → 勾选/框选 → 再点执行；成功不自动退出；其它意图按钮禁用须先取消；删云失败项保留勾选
   @note 方案 3：全量轻量元数据进内存 + 虚拟宫格（仅挂视口）；框选按几何命中全量 placements
@@ -46,7 +46,8 @@ import {
 import { isIcloudRemoveRecentYearProtected } from "./icloudRemoveRecentFilter";
 import $feedback from "@/utils/feedback";
 import dayjs from "dayjs";
-import { useElementSize, useScroll, useThrottleFn } from "@vueuse/core";
+import { useThrottleFn } from "@vueuse/core";
+import { useVirtualScrollViewport } from "../useVirtualScrollViewport";
 import { useIcloudSyncJob } from "./useIcloudSyncJob";
 import { isTauri } from "@/utils/tauri";
 
@@ -72,9 +73,11 @@ const {
   canManageCloudSpace: canManageCloudSpaceFromJob,
   refreshingCatalog,
   isCataloging,
+  isCatalogTask,
   isSyncTask,
   starting,
   isDone,
+  isFailed,
   hasIncompleteTask,
   onRefreshCatalog,
   onStartSelected,
@@ -101,8 +104,30 @@ const cloudSummary = ref<IcloudSyncCloudStateSummary | null>(null);
 const loadingCloud = ref(false);
 const deletingCloud = ref(false);
 const deleteRunner = useIcloudCloudDeleteRunner();
-/** 底栏会话：下载/移除开始后置 true，关抽屉清零 */
+/**
+ * 底栏与任务绑定：进行中/结果展示时为 true；关抽屉不收起，再开仍见
+ * @note 仅用户点底栏 × 或退出登录时清零
+ */
 const footerSessionActive = ref(false);
+
+/** 按当前 job / 删云 runner 恢复底栏展示（再开抽屉、hydrate 后） */
+function syncIcloudFooterSessionWithJob() {
+  if (deleteRunner.isRunning.value || deleteRunner.showFooter.value) {
+    footerSessionActive.value = true;
+    return;
+  }
+  if (isCataloging.value || isCatalogTask.value) return;
+  if (!isSyncTask.value) return;
+  if (starting.value || hasIncompleteTask.value || isDone.value || isFailed.value) {
+    footerSessionActive.value = true;
+  }
+}
+
+/** 用户主动收起底栏结果态 */
+function onDismissSyncFooter() {
+  footerSessionActive.value = false;
+  if (deleteRunner.phase.value === "done") deleteRunner.reset();
+}
 /** 批量下载/移除时跳过近一年内资源（icloud-sync/settings.json · batchRemoveSkipRecentYear） */
 const batchRemoveSkipRecentYear = ref(false);
 const cloudSelectedKeys = ref<string[]>([]);
@@ -154,8 +179,7 @@ const selectedCloudCount = computed(() => cloudSelectedKeys.value.length);
 const canManageCloudSpace = computed(() => {
   if (!canManageCloudSpaceFromJob.value) return false;
   if (deleteRunner.isRunning.value) return false;
-  if (footerSessionActive.value && deleteRunner.phase.value === "done") return false;
-  if (footerSessionActive.value && isDone.value && isSyncTask.value) return false;
+  if (starting.value) return false;
   return true;
 });
 
@@ -261,38 +285,32 @@ function onCloudCellClick(row: CloudListDisplayRow) {
 
 const cloudGridScrollRef = ref<HTMLElement | null>(null);
 const cloudGridFrameRef = ref<HTMLElement | null>(null);
-const { width: cloudGridWidth, height: cloudViewportHeight } = useElementSize(cloudGridScrollRef);
-const { y: cloudScrollTop } = useScroll(cloudGridScrollRef, { throttle: 60 });
+const cloudVirtualScroll = useVirtualScrollViewport(cloudGridScrollRef, {
+  placementCount: computed(() => cloudRows.value.length)
+});
+const cloudGridWidth = cloudVirtualScroll.viewportWidth;
+const cloudScrollTop = cloudVirtualScroll.scrollTop;
 
 const cloudGridMetrics = computed(() => computeIcloudCloudGrid(Math.max(0, cloudGridWidth.value - 4)));
 const cloudFullLayout = computed(() => buildIcloudCloudLayout(cloudRows.value, cloudGridMetrics.value.cols, cloudGridMetrics.value.cellSize));
 const cloudBufferPx = computed(() => Math.max(120, ICLOUD_CLOUD_GRID.bufferRows * (cloudGridMetrics.value.cellSize + ICLOUD_CLOUD_GRID.gap)));
-const cloudVisiblePlacements = computed(() => {
-  const viewH = cloudViewportHeight.value || cloudGridScrollRef.value?.clientHeight || 0;
-  return sliceVisibleIcloudCloudPlacements(cloudFullLayout.value.placements, cloudScrollTop.value, viewH, cloudBufferPx.value);
-});
-
-/** 宫格滚回顶并同步 useScroll，便于 loading 文案出现在可视区顶部 */
-function scrollCloudGridToTop() {
-  const el = cloudGridScrollRef.value;
-  if (!el) return;
-  el.scrollTop = 0;
-  cloudScrollTop.value = 0;
-}
+const cloudVisiblePlacements = computed(() =>
+  sliceVisibleIcloudCloudPlacements(
+    cloudFullLayout.value.placements,
+    cloudScrollTop.value,
+    cloudVirtualScroll.viewportHeight.value,
+    cloudBufferPx.value
+  )
+);
 
 /** catalog/首屏数据就绪后对齐滚动与视口，避免虚拟宫格空屏 */
-async function syncCloudGridViewport() {
-  scrollCloudGridToTop();
-  await nextTick();
-  requestAnimationFrame(() => scrollCloudGridToTop());
+function scrollCloudGridToTop() {
+  cloudVirtualScroll.scrollToTop();
 }
 
-watch(
-  () => cloudRows.value.length,
-  (n, prev) => {
-    if (n > 0 && (prev ?? 0) === 0) void syncCloudGridViewport();
-  }
-);
+async function syncCloudGridViewport() {
+  await cloudVirtualScroll.syncViewport();
+}
 
 watch(isCataloging, (cur, prev) => {
   if (cur && !prev) void syncCloudGridViewport();
@@ -373,7 +391,7 @@ function onCloudPointerDown(event: PointerEvent) {
   onCloudMarqueePointerDown(event, { scrollEl: scroll, frameEl: frame });
 }
 /** 工具栏禁用提示（与 useCloudSyncIntent 默认文案一致） */
-const TASK_BUSY_HINT = "有任务进行中，请取消或等待结束后再操作";
+const TASK_BUSY_HINT = "有任务进行中，请等待完成后再操作";
 
 /** 工具栏：目录 lastCatalogAt 展示（catalog 进行中则覆盖为进行中文案） */
 const cloudToolbarCatalogHint = computed(() => {
@@ -634,31 +652,26 @@ const cloudGridEmptyHint = computed(() => {
   return "当前筛选下暂无内容";
 });
 
+// 关抽屉仅隐藏面板，不退出批量意图/勾选；登出见 clearCloudDrawerCache
 watch(drawerOpen, open => {
-  if (open) {
-    // A′：开抽屉只刷 settings 展示，不 auth_probe
-    void refreshAccountSettings();
-    if (hasIncompleteTask.value && isSyncTask.value && !isCataloging.value) {
-      footerSessionActive.value = true;
-    }
-    void bootstrapCloudDrawer();
-  } else {
-    footerSessionActive.value = false;
-    deleteRunner.reset();
-    if (intent.value) {
-      intent.value = null;
-      clearCloudSelection();
-    }
-  }
+  if (!open) return;
+  // A′：开抽屉只刷 settings 展示，不 auth_probe
+  void refreshAccountSettings();
+  syncIcloudFooterSessionWithJob();
+  void bootstrapCloudDrawer();
 });
 
 watch(isLoggedIn, loggedIn => {
   if (!loggedIn) {
+    footerSessionActive.value = false;
+    deleteRunner.reset();
     clearCloudDrawerCache();
     return;
   }
   void bootstrapCloudDrawer();
 });
+
+watch([hasIncompleteTask, isDone, isFailed, () => deleteRunner.phase.value], () => syncIcloudFooterSessionWithJob());
 
 /** catalog / 完成等态变更：静默回写角标，不打断浏览 */
 watch(cloudStateTick, () => refreshCloudIfVisible({ silent: true }));
@@ -702,8 +715,7 @@ onMounted(() => {
 <template>
   <SyncFabShell
     v-model:drawer-open="drawerOpen"
-    storage-key="album.icloudSyncFab.pos"
-    default-edge="right"
+    :fab-stack-index="1"
     drawer-title="iCloud 下载"
     drawer-class="icloud-sync-drawer"
   >
@@ -849,7 +861,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <IcloudSyncFooter :session-active="footerSessionActive" />
+        <IcloudSyncFooter :session-active="footerSessionActive" @dismiss="onDismissSyncFooter" />
       </template>
     </div>
   </SyncFabShell>

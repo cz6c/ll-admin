@@ -384,7 +384,7 @@ pub fn load_sync_assets(
            catalog_scope, skip_reason
     FROM assets
     WHERE {where_clause}
-    ORDER BY {CAPTURE_DATE_SQL} ASC,
+    ORDER BY {CAPTURE_DATE_SQL} DESC,
              CASE part WHEN 'still' THEN 0 WHEN 'mov' THEN 1 ELSE 2 END ASC
     LIMIT ? OFFSET ?
     "#
@@ -474,7 +474,7 @@ fn load_sync_assets_download_failed(
            catalog_scope, skip_reason
     FROM assets
     WHERE {where_clause}
-    ORDER BY {CAPTURE_DATE_SQL} ASC,
+    ORDER BY {CAPTURE_DATE_SQL} DESC,
              CASE part WHEN 'still' THEN 0 WHEN 'mov' THEN 1 ELSE 2 END ASC
     LIMIT ? OFFSET ?
     "#

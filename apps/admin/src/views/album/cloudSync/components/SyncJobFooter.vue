@@ -16,6 +16,8 @@ withDefaults(
     showPercent?: boolean;
     progressStatsText?: string;
     isFailed?: boolean;
+    /** 任务已结束时可关闭底栏 */
+    showDismiss?: boolean;
   }>(),
   {
     statusDescription: "",
@@ -23,13 +25,21 @@ withDefaults(
     showProgressBar: false,
     showPercent: false,
     progressStatsText: "",
-    isFailed: false
+    isFailed: false,
+    showDismiss: false
   }
 );
+
+const emit = defineEmits<{
+  dismiss: [];
+}>();
 </script>
 
 <template>
   <footer class="sync-footer" aria-live="polite">
+    <button v-if="showDismiss" type="button" class="footer-dismiss" aria-label="关闭进度栏" @click="emit('dismiss')">
+      <CcIconifyIcon icon="ant-design:close-outlined" width="14" height="14" />
+    </button>
     <div class="footer-main">
       <div class="footer-title-row">
         <span class="footer-title">{{ statusHeadline }}</span>
@@ -47,17 +57,40 @@ withDefaults(
 <style scoped lang="scss">
 .sync-footer {
   flex-shrink: 0;
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 12px 16px 12px 16px;
   border-radius: 8px;
   background: var(--color-fill-quaternary);
   border: 1px solid var(--color-border-secondary);
 }
+.footer-dismiss {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  color: var(--color-text-tertiary);
+  background: transparent;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+  &:hover {
+    color: var(--color-text);
+    background: var(--color-fill-tertiary);
+  }
+}
 .footer-main {
   flex: 1;
   min-width: 0;
+  padding-right: 28px;
   display: flex;
   flex-direction: column;
   gap: 8px;

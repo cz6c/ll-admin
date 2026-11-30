@@ -9,7 +9,7 @@ import $feedback from "@/utils/feedback";
 /** null=混排浏览；download/delete=筛态勾选 */
 export type CloudSyncIntent = null | "download" | "delete";
 
-const DEFAULT_BUSY_HINT = "有任务进行中，请取消或等待结束后再操作";
+const DEFAULT_BUSY_HINT = "有任务进行中，请等待完成后再操作";
 
 type MaybeCount = Ref<number> | ComputedRef<number>;
 type MaybeBool = Ref<boolean> | ComputedRef<boolean>;

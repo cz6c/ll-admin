@@ -18,6 +18,7 @@ withDefaults(
     showPercent?: boolean;
     progressStatsText?: string;
     isFailed?: boolean;
+    showDismiss?: boolean;
   }>(),
   {
     statusDescription: "",
@@ -25,9 +26,14 @@ withDefaults(
     showProgressBar: false,
     showPercent: false,
     progressStatsText: "",
-    isFailed: false
+    isFailed: false,
+    showDismiss: false
   }
 );
+
+const emit = defineEmits<{
+  dismiss: [];
+}>();
 </script>
 
 <template>
@@ -40,5 +46,7 @@ withDefaults(
     :show-percent="showPercent"
     :progress-stats-text="progressStatsText"
     :is-failed="isFailed"
+    :show-dismiss="showDismiss"
+    @dismiss="emit('dismiss')"
   />
 </template>

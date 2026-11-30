@@ -107,13 +107,11 @@ export function mergeLiveSyncAssetRows(items: IcloudSyncSyncAssetRow[]): IcloudS
     });
   }
 
+  // 抽屉宫格新→旧（与本地相册、SQL 列表序一致）
   return merged.sort((a, b) => {
     const ka = a.sortKey ?? "";
-
     const kb = b.sortKey ?? "";
-
-    if (ka !== kb) return ka.localeCompare(kb);
-
+    if (ka !== kb) return kb.localeCompare(ka);
     return a.assetId.localeCompare(b.assetId);
   });
 }

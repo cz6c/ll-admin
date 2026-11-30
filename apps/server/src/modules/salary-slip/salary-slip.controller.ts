@@ -7,14 +7,19 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { ApiResult, GetRequestUser, RequestUserPayload } from "@/common/decorator";
 import { SalarySlipResultDto, SalarySlipUploadDto } from "./dto/salary-slip-result.dto";
+import { SalaryNotifyStatusDto, SalaryNotifySubscribeDto } from "./dto/salary-notify.dto";
 import { ListSalaryVerifyHistoryDto, SalaryHistoryDetailDto, SalaryVerifyHistoryItemDto, UpsertSalaryVerifyHistoryDto } from "./dto/salary-verify-history.dto";
+import { SalaryNotifyService } from "./salary-notify.service";
 import { SalarySlipService } from "./salary-slip.service";
 
 @ApiTags("salary-slip")
 @ApiBearerAuth()
 @Controller("salary-slip")
 export class SalarySlipController {
-  constructor(private readonly salarySlipService: SalarySlipService) {}
+  constructor(
+    private readonly salarySlipService: SalarySlipService,
+    private readonly salaryNotifyService: SalaryNotifyService
+  ) {}
 
   @ApiOperation({ summary: "工资条智能识别" })
   @ApiBody({ type: SalarySlipUploadDto })
@@ -53,5 +58,21 @@ export class SalarySlipController {
   @Post("history/delete/:id")
   removeHistory(@Param("id") id: string, @GetRequestUser("user") user: RequestUserPayload["user"]) {
     return this.salarySlipService.removeHistory(user.userId, Number(id));
+  }
+
+
+  @ApiOperation({ summary: "月薪核对订阅提醒-当前状态" })
+  @ApiResult(SalaryNotifyStatusDto)
+  @Get("notify/status")
+  getNotifyStatus(@GetRequestUser("user") user: RequestUserPayload["user"]) {
+    return this.salaryNotifyService.getStatus(user.userId);
+  }
+
+  @ApiOperation({ summary: "月薪核对订阅提醒-上报授权结果" })
+  @ApiBody({ type: SalaryNotifySubscribeDto })
+  @ApiResult(SalaryNotifyStatusDto)
+  @Post("notify/subscribe")
+  reportNotifySubscribe(@Body() dto: SalaryNotifySubscribeDto, @GetRequestUser("user") user: RequestUserPayload["user"]) {
+    return this.salaryNotifyService.reportSubscribe(user.userId, dto.accepted);
   }
 }

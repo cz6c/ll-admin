@@ -41,6 +41,15 @@ jwt:
 wechat:
   appId: 'your_wechat_appid'
   appSecret: 'your_wechat_appsecret'
+  salaryNotify:
+    enabled: true
+    dayOfMonth: 15
+    hour: 9
+    minute: 0
+    timezone: Asia/Shanghai
+    templateId: 'your_salary_notify_template_id'
+    page: 'pages/salary/home'
+    miniprogramState: formal
 
 perm:
   router:

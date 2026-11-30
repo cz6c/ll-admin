@@ -109,3 +109,20 @@ export function getSalaryHistoryDetail(id: number) {
 export function deleteSalaryVerifyHistory(id: number) {
   return http.post(`${HISTORY_BASE}/delete/${id}`)
 }
+
+/** 月薪核对一次性订阅提醒状态 */
+export interface SalaryNotifyStatus {
+  quota: number
+  needSubscribe: boolean
+  templateId: string
+}
+
+/** 拉取订阅状态；templateId 供 requestSubscribeMessage 使用，前端勿写死 */
+export function getSalaryNotifyStatus() {
+  return http.get<SalaryNotifyStatus>('/salary-slip/notify/status')
+}
+
+/** 上报订阅授权结果；accepted=true 时服务端将 quota 置为 1（不累加） */
+export function reportSalaryNotifySubscribe(data: { accepted: boolean }) {
+  return http.post<SalaryNotifyStatus>('/salary-slip/notify/subscribe', data)
+}

@@ -10,6 +10,7 @@ import { SalaryHistoryType, SalaryVerifyHistoryItemDto, UpsertSalaryVerifyHistor
 import { SalarySlipResultDto } from "./dto/salary-slip-result.dto";
 import { SalaryVerifyHistoryEntity } from "./entities/salary-verify-history.entity";
 import { SalaryHistoryTypeEnum } from "./enums/salary-history.enum";
+import { SalaryNotifyService } from "./salary-notify.service";
 import { SalarySlipRecognizeOrchestrator } from "./recognize/salary-slip-recognize.orchestrator";
 import { createTraceId, logSalarySlipRecognize, RecognizeTiming, OcrLogSnapshot, ResultLogSnapshot } from "./utils/recognize-logger";
 
@@ -33,7 +34,8 @@ export class SalarySlipService {
     @InjectRepository(UserEntity)
     private readonly userRep: Repository<UserEntity>,
     @InjectRepository(SalaryVerifyHistoryEntity)
-    private readonly salaryVerifyHistoryRep: Repository<SalaryVerifyHistoryEntity>
+    private readonly salaryVerifyHistoryRep: Repository<SalaryVerifyHistoryEntity>,
+    private readonly salaryNotifyService: SalaryNotifyService
   ) {}
 
   private formatDateAsiaShanghai(date = new Date()): string {
@@ -212,6 +214,11 @@ export class SalarySlipService {
    * - 无 id：verify 按 period upsert（含软删复活）；calc 新增快照
    */
   async upsertHistory(userId: number, dto: UpsertSalaryVerifyHistoryDto) {
+    const result = await this.persistHistory(userId, dto);
+    return this.salaryNotifyService.attachToResult(userId, result);
+  }
+
+  private async persistHistory(userId: number, dto: UpsertSalaryVerifyHistoryDto) {
     if (!userId) {
       return ResultData.fail(400, "缺少用户信息");
     }

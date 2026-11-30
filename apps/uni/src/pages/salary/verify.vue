@@ -1,18 +1,18 @@
 <script lang="ts" setup>
-/**
- * 月薪核对页
- * 主流程：选图识别 → 映射表单字段 → 选所属月 → 写入/按 id 更新 → 进核对详情
- * 「重新核对」经 query 带 id 回填；必填税前、个税、税后（wd-form schema 校验 >0）
- * 新建成功 redirectTo 详情（不留录入页在栈）；重新核对保存 navigateBack
- * 其他扣款（缺勤等）可选，不进个税累计；拉新捕获 from / 隐私门禁
- */
-import type { FormSchema } from '@wot-ui/ui'
-import type { FormExpose } from '@wot-ui/ui/components/wd-form/types'
+import type { SalaryNotifyStatus } from '@/api/salary-verify'
 import type { LineItem } from '@/types/salary-slip'
 import type { PayslipFieldKey, PayslipMappedFields } from '@/utils/salarySlipFieldMap'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import dayjs from 'dayjs'
 import { computed, reactive, ref, watch } from 'vue'
+/**
+ * 月薪核对页
+ * 主流程：选图识别 → 映射表单字段 → 选所属月 → 写入/按 id 更新 → 进核对详情
+ * 「重新核对」经 query 带 id 回填；必填税前、个税、税后（提交时 toast 校验 >0）
+ * 新建成功 redirectTo 详情（不留录入页在栈）；重新核对保存 navigateBack
+ * 其他扣款（缺勤等）可选，不进个税累计；拉新捕获 from / 隐私门禁
+ */
+import { getSalaryNotifyStatus, reportSalaryNotifySubscribe } from '@/api/salary-verify'
 import SalaryAbacusLoading from '@/components/salary/SalaryAbacusLoading.vue'
 import { useSalarySlipRecognize } from '@/composables/useSalarySlipRecognize'
 import { hasPrivacyAgreed, PRIVACY_GATE_PATH, setPrivacyReturnPath } from '@/constants/privacy'
@@ -34,11 +34,7 @@ definePage({
 const PAY_PERIOD_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/
 
 /** 提交必填金额项：须 >0，与累计预扣核对输入一致 */
-const REQUIRED_AMOUNT_KEYS: PayslipFieldKey[] = [
-  'preTaxMonthly',
-  'personalIncomeTax',
-  'postTaxMonthly',
-]
+const REQUIRED_AMOUNT_KEYS: PayslipFieldKey[] = ['preTaxMonthly', 'personalIncomeTax', 'postTaxMonthly']
 
 const showDialog = ref(false)
 const popupZIndex = 1100
@@ -62,8 +58,9 @@ const payPeriodLocked = ref(false)
 const editingId = ref('')
 /** 防连点：提交落库期间 */
 const submitting = ref(false)
+/** 月薪核对订阅状态（微信小程序预取，提交手势里拉授权） */
+const notifyStatus = ref<SalaryNotifyStatus | null>(null)
 const pendingAssignItem = ref<LineItem | null>(null)
-const formRef = ref<FormExpose>()
 
 /** 识别中或提交中均展示品牌加载层 */
 const showLionLoading = computed(() => recognizing.value || submitting.value)
@@ -86,19 +83,10 @@ const form = reactive<PayslipMappedFields>({
 
 /**
  * 三项金额必填且须大于 0（0/空展示为 placeholder，不能当有效输入）
+ * 提交时同步 toast，不走 wd-form 校验，以免 await 打断微信订阅授权手势
  */
-const formSchema: FormSchema = {
-  validate(model) {
-    return REQUIRED_AMOUNT_KEYS
-      .filter(key => !(Number(model[key]) > 0))
-      .map(key => ({
-        path: [key],
-        message: `请填写${PAYSLIP_FIELD_LABELS[key]}`,
-      }))
-  },
-  isRequired(path) {
-    return (REQUIRED_AMOUNT_KEYS as string[]).includes(path)
-  },
+function getSubmitIssues(): string[] {
+  return REQUIRED_AMOUNT_KEYS.filter(key => !(Number(form[key]) > 0)).map(key => `请填写${PAYSLIP_FIELD_LABELS[key]}`)
 }
 
 onLoad((options?: Record<string, string>) => {
@@ -132,7 +120,9 @@ onShow(() => {
   if (!hasPrivacyAgreed()) {
     setPrivacyReturnPath('/pages/salary/verify')
     uni.redirectTo({ url: PRIVACY_GATE_PATH })
+    return
   }
+  void prefetchSalaryNotifyStatus()
 })
 
 const unmappedItems = ref<LineItem[]>([])
@@ -235,17 +225,33 @@ function openPayPeriodCalendar() {
  * @note 品牌 loading 至少展示 1s，避免接口过快一闪而过
  * @note schema 为拦截准绳：MP 下 form-item 可能未注册进 form，仅靠 validate().valid 会误放行
  */
-async function submitVerify() {
+
+async function prefetchSalaryNotifyStatus() {
+  // #ifdef MP-WEIXIN
+  try {
+    notifyStatus.value = await getSalaryNotifyStatus()
+  }
+  catch {
+    // http 层已 toast，预取失败不阻断录入
+  }
+  // #endif
+}
+
+/**
+ * 在「提交核对」点击手势内续期一次性订阅；授权失败不阻断提交。
+ * requestSubscribeMessage 必须在点击同步栈里发起，调用前不能有 await。
+ */
+/**
+ * 点击「开始核对」：必须是同步函数。
+ * 微信只认原生 button 的 tap 手势，requestSubscribeMessage 必须在该回调里直接调用，不能放进 async/await。
+ */
+function onSubmitTap() {
   if (submitting.value)
     return
 
-  const issues = await Promise.resolve(formSchema.validate(form))
+  const issues = getSubmitIssues()
   if (issues.length > 0) {
-    // 尽量触发表单项红字；子项未挂载时 valid 仍可能为 true，需 toast 兜底
-    const result = await formRef.value?.validate()
-    if (!result || result.valid) {
-      uni.showToast({ title: issues[0]!.message, icon: 'none' })
-    }
+    uni.showToast({ title: issues[0]!, icon: 'none' })
     return
   }
 
@@ -255,6 +261,57 @@ async function submitVerify() {
     return
   }
 
+  // #ifdef MP-WEIXIN
+  const status = notifyStatus.value
+  if (!status) {
+    uni.showToast({ title: '订阅状态还没拉到，请再点一次开始核对', icon: 'none' })
+    void prefetchSalaryNotifyStatus()
+    return
+  }
+  if (status.needSubscribe && status.templateId) {
+    uni.requestSubscribeMessage({
+      tmplIds: [status.templateId],
+      success: (res) => {
+        const decision = (res as unknown as Record<string, string>)[status.templateId]
+        void afterSubscribeThenSubmit(decision === 'accept')
+      },
+      fail: (error) => {
+        const errMsg = error && typeof error === 'object' && 'errMsg' in error
+          ? String((error as { errMsg?: string }).errMsg || '')
+          : ''
+        console.error('requestSubscribeMessage failed', error)
+        uni.showToast({
+          title: errMsg.includes('TAP') ? '订阅授权需在点击提交时发起，请再试一次' : (errMsg || '未能拉起订阅授权，核对仍会提交'),
+          icon: 'none',
+        })
+        void upsertVerifyRecord()
+      },
+    })
+    return
+  }
+  if (status.needSubscribe && !status.templateId)
+    uni.showToast({ title: '订阅模板未配置，无法授权提醒', icon: 'none' })
+  // #endif
+
+  void upsertVerifyRecord()
+}
+
+async function afterSubscribeThenSubmit(accepted: boolean) {
+  try {
+    if (accepted)
+      notifyStatus.value = await reportSalaryNotifySubscribe({ accepted: true })
+    else {
+      uni.showToast({ title: '未授权则收不到下月提醒', icon: 'none' })
+      await reportSalaryNotifySubscribe({ accepted: false })
+    }
+  }
+  catch {
+    // http 层已 toast
+  }
+  await upsertVerifyRecord()
+}
+
+async function upsertVerifyRecord() {
   submitting.value = true
   try {
     const [record] = await Promise.all([
@@ -325,19 +382,9 @@ function dismissShareLandingTip() {
   <view class="page-shell pb-safe">
     <SalaryAbacusLoading :visible="showLionLoading" :tip="lionLoadingTip" />
     <view class="p-24rpx">
-      <view
-        v-if="activeBanner === 'share'"
-        class="share-landing-tip m-[-24rpx] mb-24rpx"
-      >
-        <text class="share-landing-tip__text">
-          好友在用累计预扣法核对工资条，上传或手动填写即可
-        </text>
-        <view
-          class="share-landing-tip__close"
-          hover-class="pressable-fade--pressed"
-          :hover-stay-time="50"
-          @click="dismissShareLandingTip"
-        >
+      <view v-if="activeBanner === 'share'" class="share-landing-tip m-[-24rpx] mb-24rpx">
+        <text class="share-landing-tip__text"> 好友在用累计预扣法核对工资条，上传或手动填写即可 </text>
+        <view class="share-landing-tip__close" hover-class="pressable-fade--pressed" :hover-stay-time="50" @click="dismissShareLandingTip">
           <wd-icon name="close" size="28rpx" color="#c0c4cc" />
         </view>
       </view>
@@ -345,9 +392,7 @@ function dismissShareLandingTip() {
       <!-- 识别区：上传为主，说明收进 ? -->
       <view class="card-rounded p-24rpx">
         <view class="flex items-center gap-8rpx">
-          <text class="mr-8rpx text-30rpx text-#333 font-600">
-            上传工资条
-          </text>
+          <text class="mr-8rpx text-30rpx text-#333 font-600"> 上传工资条 </text>
           <wd-icon name="question-circle" size="28rpx" class="text-primary" @click="showDialog = true" />
           <wd-popup v-model="showDialog" custom-class="rounded-24rpx" :close-on-click-modal="false">
             <view class="w-600rpx rounded-24rpx bg-white p-40rpx">
@@ -367,15 +412,8 @@ function dismissShareLandingTip() {
           </wd-popup>
         </view>
 
-        <view
-          v-if="activeBanner === 'recognize'"
-          class="recognize-hints mt-16rpx"
-        >
-          <view
-            v-for="hint in recognizeHints"
-            :key="hint.code"
-            class="recognize-hints__item"
-          >
+        <view v-if="activeBanner === 'recognize'" class="recognize-hints mt-16rpx">
+          <view v-for="hint in recognizeHints" :key="hint.code" class="recognize-hints__item">
             <wd-icon name="warning" size="28rpx" class="recognize-hints__icon" />
             <text class="recognize-hints__text">
               {{ hint.message }}
@@ -416,9 +454,7 @@ function dismissShareLandingTip() {
               class="unmapped-row flex items-center justify-between gap-16rpx py-16rpx"
             >
               <view class="min-w-0 flex-1 text-26rpx text-#333">
-                <text>
-                  {{ displayUnmappedLabel(item) }}：
-                </text>
+                <text> {{ displayUnmappedLabel(item) }}： </text>
                 <text class="tabular-nums">
                   {{ item.value }}
                 </text>
@@ -436,24 +472,9 @@ function dismissShareLandingTip() {
         <view v-if="activeBanner === 'manual'" class="manual-hint mx-24rpx">
           识别不准？直接填写税前、个税、税后三项进行核对
         </view>
-        <wd-form
-          ref="formRef"
-          :model="form"
-          :schema="formSchema"
-          error-type="message"
-          center
-          border
-          value-align="right"
-          :title-width="120"
-          custom-class="mt-12rpx"
-        >
+        <wd-form :model="form" center border value-align="right" :title-width="120" custom-class="mt-12rpx">
           <wd-form-item title="工资月份" :is-link="!payPeriodLocked" :value="payPeriodLabel" @click="openPayPeriodCalendar" />
-          <wd-form-item
-            v-for="key in fieldKeys"
-            :key="key"
-            :title="PAYSLIP_FIELD_LABELS[key]"
-            :prop="key"
-          >
+          <wd-form-item v-for="key in fieldKeys" :key="key" :title="PAYSLIP_FIELD_LABELS[key]" :prop="key">
             <wd-input
               type="digit"
               align-right
@@ -466,9 +487,14 @@ function dismissShareLandingTip() {
 
         <!-- 单主 CTA；历史降为文案链，避免双主按钮平分注意力 -->
         <view class="mt-12rpx px-24rpx">
-          <wd-button type="primary" block :round="true" :loading="submitting" :disabled="submitting" @click="submitVerify">
-            开始核对
-          </wd-button>
+          <button
+            class="salary-verify-submit"
+            hover-class="salary-verify-submit--active"
+            :disabled="submitting"
+            @tap="onSubmitTap"
+          >
+            {{ submitting ? '核对中...' : '开始核对' }}
+          </button>
         </view>
       </view>
 
@@ -546,6 +572,34 @@ function dismissShareLandingTip() {
   line-height: 1.4;
   color: #8a8f99;
   background: #f7f8fa;
+}
+
+.salary-verify-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 80rpx;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 999rpx;
+  background: var(--wot-color-theme, var(--wot-primary-6, #4d80f0));
+  color: #fff;
+  font-size: 32rpx;
+  line-height: 1;
+}
+
+.salary-verify-submit::after {
+  border: none;
+}
+
+.salary-verify-submit[disabled] {
+  opacity: 0.6;
+}
+
+.salary-verify-submit--active {
+  opacity: 0.85;
 }
 
 .recognize-hints {

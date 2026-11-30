@@ -72,6 +72,24 @@ export class UserEntity extends BaseEntity {
   public source: string | null;
 
   @Column({
+    type: "tinyint",
+    name: "salary_notify_quota",
+    default: 0,
+    comment: "月薪核对订阅剩余可发送次数"
+  })
+  public salaryNotifyQuota: number;
+
+  @Column({
+    type: "varchar",
+    name: "salary_notify_last_period",
+    length: 7,
+    nullable: true,
+    default: null,
+    comment: "上次成功提醒的工资所属月 YYYY-MM"
+  })
+  public salaryNotifyLastPeriod: string | null;
+
+  @Column({
     type: "varchar",
     name: "email",
     length: 50,

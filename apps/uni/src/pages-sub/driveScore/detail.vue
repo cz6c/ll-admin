@@ -69,8 +69,11 @@ async function loadDetail() {
 
 onLoad((options?: Record<string, string>) => {
   const id = Number(options?.id)
-  if (Number.isInteger(id) && id > 0)
+  if (Number.isInteger(id) && id > 0) {
     recordId.value = id
+    // 与 onShow 双保险，避免个别端生命周期顺序导致首次不拉数
+    loadDetail()
+  }
 })
 
 onShow(() => {
@@ -133,6 +136,20 @@ const radarChartKey = computed(() => {
   return `${chartMountKey.value}-${sig}-${detail.value.updateTime || ''}`
 })
 
+const imageList = computed(() => {
+  const raw = detail.value?.images
+  return Array.isArray(raw) ? raw.filter(Boolean) : []
+})
+
+function previewImages(index: number) {
+  const urls = imageList.value
+  if (!urls.length)
+    return
+  uni.previewImage({
+    current: urls[index],
+    urls,
+  })
+}
 const radarOpts = {
   color: ['#1688ff'],
   padding: [0, 0, 0, 0],
@@ -179,6 +196,20 @@ const radarOpts = {
         <view v-if="chartReady" class="radar-center-score">
           <text class="radar-center-score__num tabular-nums">{{ detail.totalScore }}</text>
         </view>
+      </view>
+    </view>
+
+    <view v-if="imageList.length" class="card">
+      <text class="card-title">配图</text>
+      <view class="img-grid">
+        <image
+          v-for="(url, idx) in imageList"
+          :key="`${url}-${idx}`"
+          class="img-thumb"
+          :src="url"
+          mode="aspectFill"
+          @click="previewImages(idx)"
+        />
       </view>
     </view>
 
@@ -311,5 +342,18 @@ const radarOpts = {
   padding: 16rpx 32rpx calc(16rpx + env(safe-area-inset-bottom));
   background: #fff;
   box-shadow: 0 -2rpx 12rpx rgba(0, 0, 0, 0.04);
+}
+
+.img-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+}
+
+.img-thumb {
+  width: 200rpx;
+  height: 200rpx;
+  border-radius: 12rpx;
+  background: #f2f3f5;
 }
 </style>

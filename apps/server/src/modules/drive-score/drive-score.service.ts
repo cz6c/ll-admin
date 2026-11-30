@@ -6,6 +6,34 @@ import { ResultData } from "@/common/utils/result";
 import { CreateDriveScoreDto, DriveScoreItemDto, UpdateDriveScoreDto } from "./dto/drive-score.dto";
 import { DriveScoreRecordEntity } from "./entities/drive-score-record.entity";
 
+/** 配图 URL 列表：最多 9 张，空则存 null */
+function normalizeImages(images?: string[] | null): string[] | null {
+  if (!Array.isArray(images)) {
+    return null;
+  }
+  const cleaned = images
+    .map(item => String(item || "").trim())
+    .filter(Boolean)
+    .slice(0, 9);
+  return cleaned.length ? cleaned : null;
+}
+
+function imagesToDto(images: unknown): string[] {
+  if (Array.isArray(images)) {
+    return images.filter(Boolean).map(item => String(item));
+  }
+  // 防御：个别驱动/缓存可能把 JSON 列读成字符串
+  if (typeof images === "string" && images.trim()) {
+    try {
+      const parsed = JSON.parse(images) as unknown;
+      return Array.isArray(parsed) ? parsed.filter(Boolean).map(item => String(item)) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 /** decimal 列读出可能是 string，统一成 number 再算分 */
 function toScoreNumber(value: unknown): number {
   const n = Number(value);
@@ -114,6 +142,7 @@ export class DriveScoreService {
     return {
       vehicleName,
       remark,
+      images: normalizeImages(dto.images),
       scorePowerResponse: dto.scorePowerResponse,
       scoreChassisControl: dto.scoreChassisControl,
       scoreSteeringBraking: dto.scoreSteeringBraking,
@@ -135,6 +164,7 @@ export class DriveScoreService {
       driveScoreId: record.driveScoreId,
       vehicleName: record.vehicleName,
       remark: record.remark,
+      images: imagesToDto(record.images),
       scorePowerResponse,
       scoreChassisControl,
       scoreSteeringBraking,

@@ -2,6 +2,7 @@
 /**
  * 试驾体验打分编辑页（新建 / 编辑共用）
  * 六维均已选 0.5-5（半分步进）且车辆名称非空后才可提交
+ * 配图可选，最多 9 张；编辑阶段只本地预览，提交时再统一上传
  */
 import type { DriveScorePayload } from '@/api/driveScore'
 import type { DriveScoreDimension, DriveScoreScoreKey } from '@/constants/driveScoreDimensions'
@@ -16,6 +17,7 @@ import {
   DRIVE_SCORE_REMARK_MAX_LENGTH,
   DRIVE_SCORE_REMARK_TEMPLATE,
 } from '@/constants/driveScoreRemarkTemplate'
+import { COMMON_UPLOAD_URL } from '@/utils/uploadFile'
 
 defineOptions({ name: 'DriveScoreEdit' })
 
@@ -25,11 +27,20 @@ definePage({
   },
 })
 
+const MAX_IMAGES = 9
+const MAX_IMAGE_SIZE = 10 * 1024 * 1024
+
+/** remote=已落库 URL；local=本地临时路径，提交时再上传 */
+interface DraftImage {
+  kind: 'remote' | 'local'
+  src: string
+}
+
 const recordId = ref<number | null>(null)
 const submitting = ref(false)
 const loading = ref(false)
 
-const form = reactive<DriveScorePayload>({
+const form = reactive({
   vehicleName: '',
   remark: '',
   scorePowerResponse: 0,
@@ -40,6 +51,7 @@ const form = reactive<DriveScorePayload>({
   scoreEnergyRange: 0,
 })
 
+const draftImages = ref<DraftImage[]>([])
 const expandedCodes = ref<string[]>([])
 
 const isEdit = computed(() => recordId.value != null)
@@ -71,10 +83,58 @@ function toggleGuide(code: string) {
     expandedCodes.value = [...expandedCodes.value, code]
 }
 
-function buildPayload(): DriveScorePayload {
+function uploadOne(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    uni.uploadFile({
+      url: COMMON_UPLOAD_URL,
+      filePath,
+      name: 'file',
+      formData: { fileType: 'driveScore' },
+      success: (res) => {
+        try {
+          const json = JSON.parse(res.data as string)
+          if (json?.code !== 0 && json?.code !== 200) {
+            reject(new Error(json?.msg || '上传失败'))
+            return
+          }
+          const payload = json?.data ?? json
+          const url = payload?.url
+          if (!url || typeof url !== 'string') {
+            reject(new Error(json?.msg || '上传返回缺少 url'))
+            return
+          }
+          resolve(url)
+        }
+        catch (err) {
+          reject(err instanceof Error ? err : new Error('上传响应解析失败'))
+        }
+      },
+      fail: (err) => {
+        reject(err)
+      },
+    })
+  })
+}
+
+/** 提交前：远端 URL 保留，本地图统一上传；任一张失败则抛错，不继续保存 */
+async function resolveImageUrls(): Promise<string[]> {
+  const result: string[] = []
+  for (const item of draftImages.value.slice(0, MAX_IMAGES)) {
+    if (item.kind === 'remote') {
+      result.push(item.src)
+      continue
+    }
+    const url = await uploadOne(item.src)
+    result.push(url)
+  }
+  return result
+}
+
+function buildPayload(images: string[]): DriveScorePayload {
   return {
     vehicleName: form.vehicleName.trim(),
     remark: form.remark?.trim(),
+    images,
     scorePowerResponse: form.scorePowerResponse,
     scoreChassisControl: form.scoreChassisControl,
     scoreSteeringBraking: form.scoreSteeringBraking,
@@ -84,6 +144,74 @@ function buildPayload(): DriveScorePayload {
   }
 }
 
+function addImages() {
+  const remain = MAX_IMAGES - draftImages.value.length
+  if (remain <= 0 || submitting.value)
+    return
+
+  // #ifdef MP-WEIXIN
+  uni.chooseMedia({
+    count: remain,
+    mediaType: ['image'],
+    sourceType: ['album', 'camera'],
+    success: (res) => {
+      const files = (res.tempFiles || []).slice(0, remain)
+      appendLocalFiles(files.map(f => ({ path: f.tempFilePath, size: f.size })))
+    },
+  })
+  // #endif
+
+  // #ifndef MP-WEIXIN
+  uni.chooseImage({
+    count: remain,
+    sizeType: ['compressed', 'original'],
+    sourceType: ['album', 'camera'],
+    success: (res) => {
+      const raw = res.tempFilePaths
+      const paths = Array.isArray(raw) ? raw : (raw ? [raw] : [])
+      const files = paths.map((path, i) => ({
+        path,
+        size: res.tempFiles?.[i]?.size || 0,
+      })).slice(0, remain)
+      appendLocalFiles(files)
+    },
+  })
+  // #endif
+}
+
+function appendLocalFiles(files: { path: string, size: number }[]) {
+  if (!files.length)
+    return
+  const oversized = files.find(f => f.size > MAX_IMAGE_SIZE)
+  if (oversized) {
+    uni.showToast({ title: '单张图片不能超过10MB', icon: 'none' })
+    return
+  }
+  const next = [...draftImages.value]
+  for (const file of files) {
+    if (next.length >= MAX_IMAGES)
+      break
+    next.push({ kind: 'local', src: file.path })
+  }
+  draftImages.value = next
+}
+
+function removeImage(index: number) {
+  const list = [...draftImages.value]
+  list.splice(index, 1)
+  draftImages.value = list
+}
+
+function previewImage(index: number) {
+  const urls = draftImages.value.map(item => item.src)
+  if (!urls.length)
+    return
+  uni.previewImage({
+    current: urls[index],
+    urls,
+  })
+}
+
 async function loadDetail(id: number) {
   loading.value = true
   try {
@@ -91,6 +219,9 @@ async function loadDetail(id: number) {
     recordId.value = detail.driveScoreId
     form.vehicleName = detail.vehicleName
     form.remark = detail.remark || ''
+    draftImages.value = Array.isArray(detail.images)
+      ? detail.images.filter(Boolean).map(src => ({ kind: 'remote' as const, src }))
+      : []
     for (const dim of DRIVE_SCORE_DIMENSIONS)
       form[dim.scoreKey] = detail[dim.scoreKey]
     uni.setNavigationBarTitle({ title: '编辑打分' })
@@ -109,7 +240,6 @@ onLoad((options?: Record<string, string>) => {
     loadDetail(id)
     return
   }
-  // 新建：预填三档选项模版，编辑保留原备注
   form.remark = DRIVE_SCORE_REMARK_TEMPLATE
 })
 
@@ -118,19 +248,27 @@ async function onSubmit() {
     return
   submitting.value = true
   try {
+    const images = await resolveImageUrls()
+    // 上传成功后再写业务数据，避免半成品
     if (recordId.value) {
-      await updateDriveScore({ ...buildPayload(), driveScoreId: recordId.value })
+      await updateDriveScore({ ...buildPayload(images), driveScoreId: recordId.value })
     }
     else {
-      await createDriveScore(buildPayload())
+      await createDriveScore(buildPayload(images))
     }
     uni.showToast({ title: '已保存', icon: 'success' })
     setTimeout(() => {
       uni.navigateBack()
     }, 400)
   }
-  catch {
-    // 业务/网络错误已由 http 层 toast
+  catch (err) {
+    const msg = err instanceof Error && err.message
+      ? err.message
+      : '保存失败，请重试'
+    // 上传失败等本地错误需自行提示；http 业务错误已 toast
+    if (!(err && typeof err === 'object' && 'code' in (err as object))) {
+      uni.showToast({ title: msg.slice(0, 40), icon: 'none' })
+    }
   }
   finally {
     submitting.value = false
@@ -162,6 +300,31 @@ function guideOpen(dim: DriveScoreDimension) {
         show-word-limit
         auto-height
       />
+    </view>
+
+    <view class="card">
+      <text class="card-title">配图（可选，最多{{ MAX_IMAGES }}张）</text>
+      <text class="img-hint">选图后仅本地预览，保存时再上传</text>
+      <view class="img-grid">
+        <view
+          v-for="(item, idx) in draftImages"
+          :key="`${item.kind}-${item.src}-${idx}`"
+          class="img-item"
+        >
+          <image class="img-thumb" :src="item.src" mode="aspectFill" @click="previewImage(idx)" />
+          <view class="img-del" @click.stop="removeImage(idx)">
+            ×
+          </view>
+        </view>
+        <view
+          v-if="draftImages.length < MAX_IMAGES"
+          class="img-add"
+          @click="addImages"
+        >
+          <text class="img-add-plus">+</text>
+          <text class="img-add-tip">添加图片</text>
+        </view>
+      </view>
     </view>
 
     <view class="card">
@@ -227,6 +390,70 @@ function guideOpen(dim: DriveScoreDimension) {
   margin: 16rpx 0 8rpx;
   font-size: 28rpx;
   color: #1d2129;
+}
+
+.img-hint {
+  display: block;
+  margin: -8rpx 0 16rpx;
+  font-size: 22rpx;
+  color: #86909c;
+}
+
+.img-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+}
+
+.img-item,
+.img-add {
+  position: relative;
+  width: 200rpx;
+  height: 200rpx;
+  border-radius: 12rpx;
+  overflow: hidden;
+}
+
+.img-thumb {
+  width: 100%;
+  height: 100%;
+  background: #f2f3f5;
+}
+
+.img-del {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44rpx;
+  height: 44rpx;
+  line-height: 40rpx;
+  text-align: center;
+  color: #fff;
+  font-size: 28rpx;
+  background: rgba(0, 0, 0, 0.55);
+  border-bottom-left-radius: 12rpx;
+}
+
+.img-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 2rpx dashed #c9cdd4;
+  background: #fafafa;
+  box-sizing: border-box;
+}
+
+.img-add-plus {
+  font-size: 48rpx;
+  color: #86909c;
+  line-height: 1;
+}
+
+.img-add-tip {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #86909c;
 }
 
 .score-card + .score-card {

@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
+  IsArray,
   IsInt,
   IsNumber,
   IsOptional,
@@ -88,6 +90,18 @@ export class CreateDriveScoreDto {
 
   @HalfScoreField("能耗/续航与补能")
   scoreEnergyRange: number;
+
+  @ApiPropertyOptional({
+    description: "配图 URL 列表，最多 9 张，可不传",
+    type: [String],
+    example: ["https://qiniuyun.2415.tech/prod/driveScore/xxx.png"]
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(9)
+  @IsString({ each: true })
+  @MaxLength(512, { each: true })
+  images?: string[] | null;
 }
 
 export class UpdateDriveScoreDto extends CreateDriveScoreDto {
@@ -108,6 +122,9 @@ export class DriveScoreItemDto {
 
   @ApiPropertyOptional({ description: "备注", nullable: true })
   remark: string | null;
+
+  @ApiProperty({ description: "配图 URL 列表", type: [String], example: [] })
+  images: string[];
 
   @ApiProperty({ description: "动力响应与平顺性" })
   scorePowerResponse: number;

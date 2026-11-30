@@ -89,6 +89,7 @@ function confirmDelete(item: DriveScoreRecord) {
             :label="driveScoreListSubtitle(item)"
             :value="driveScoreListTotalValue(item)"
             value-align="right"
+            clickable
             custom-value-class="list-cell-total"
             custom-label-class="list-cell-remark"
             @click="openDetail(item)"

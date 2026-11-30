@@ -7,11 +7,22 @@ app:
   prefix: ''
   port: 6060
   file:
+    # 存储驱动：local | qiniu（优先）；未配时回退 isLocal（true≈local，false≈qiniu）
+    driver: local
     isLocal: true
     location: '../upload'
     domain: 'http://127.0.0.1:6060'
     serveRoot: '/upload'
     maxSize: 10
+
+# 七牛云对象存储（app.file.driver=qiniu 时必填；密钥只写私有 yml，勿提交）
+qiniu:
+  accessKey: ''
+  secretKey: ''
+  bucket: 'cz6-oss'
+  zone: 'z2'   # 华南-广东
+  domain: 'https://qiniuyun.2415.tech'
+  keyPrefix: ''
 
 db:
   mysql:

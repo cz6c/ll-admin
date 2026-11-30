@@ -39,4 +39,8 @@ export class DriveScoreRecordEntity extends BaseEntity {
 
   @Column({ type: "decimal", name: "score_energy_range", precision: 2, scale: 1, comment: "能耗/续航与补能 0.5-5" })
   public scoreEnergyRange: number;
+
+  /** 配图 URL 列表，最多 9 张；可为空 */
+  @Column({ type: "json", name: "images", nullable: true, default: null, comment: "配图URL列表 JSON数组" })
+  public images: string[] | null;
 }

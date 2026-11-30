@@ -1,3 +1,4 @@
+import { getEnvBaseUrl } from '@/utils/index'
 /**
  * 文件上传钩子函数使用示例
  * @example
@@ -14,12 +15,18 @@
  * )
  */
 
+/** 通用上传接口（服务端代传本地磁盘 / 七牛） */
+export const COMMON_UPLOAD_URL = `${getEnvBaseUrl()}/common/upload`
+
 /**
  * 上传文件的URL配置
+ * 均走 POST /common/upload；头像请在 formData 带 fileType=avatar
  */
 export const uploadFileUrl = {
-  /** 用户头像上传地址 */
-  USER_AVATAR: `${import.meta.env.VITE_SERVER_BASEURL}/user/avatar`,
+  /** 通用上传 */
+  COMMON: COMMON_UPLOAD_URL,
+  /** 用户头像：同一通用上传，formData 需带 fileType=avatar */
+  USER_AVATAR: COMMON_UPLOAD_URL,
 }
 
 /**

@@ -9,6 +9,8 @@ export interface DriveScoreRecord extends Record<DriveScoreScoreKey, number> {
   driveScoreId: number
   vehicleName: string
   remark: string | null
+  /** 配图 URL 列表，最多 9 张 */
+  images: string[]
   /** 六维算术平均，保留 1 位小数 */
   totalScore: number
   createTime: string
@@ -18,6 +20,8 @@ export interface DriveScoreRecord extends Record<DriveScoreScoreKey, number> {
 export interface DriveScorePayload extends Record<DriveScoreScoreKey, number> {
   vehicleName: string
   remark?: string
+  /** 配图 URL 列表，最多 9 张，可不传 */
+  images?: string[]
 }
 
 const DRIVE_SCORE_BASE = '/drive-score'

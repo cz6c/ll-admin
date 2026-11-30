@@ -1,4 +1,4 @@
-import { Injectable, Inject } from "@nestjs/common";
+import { Injectable, Inject, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { ConfigService } from "@nestjs/config";
@@ -9,52 +9,163 @@ import { generateUUID } from "@llcz/common";
 import * as fs from "fs";
 import * as path from "path";
 import * as iconv from "iconv-lite";
-import * as COS from "cos-nodejs-sdk-v5";
 import * as cryptojs from "crypto";
+import * as qiniu from "qiniu";
 import { SuccessErrorEnum } from "@/common/enum/dict";
+
+type FileDriver = "local" | "qiniu";
 
 @Injectable()
 export class UploadService {
-  private cos: COS;
+  private readonly logger = new Logger(UploadService.name);
   private thunkDir: string;
-  private isLocal: boolean;
+
   constructor(
     @InjectRepository(SysUploadEntity)
     private readonly sysUploadEntityRep: Repository<SysUploadEntity>,
     @Inject(ConfigService)
     private config: ConfigService
   ) {
-    this.cos = new COS({
-      // 必选参数
-      SecretId: this.config.get("cos.secretId"),
-      SecretKey: this.config.get("cos.secretKey"),
-      //可选参数
-      FileParallelLimit: 3, // 控制文件上传并发数
-      ChunkParallelLimit: 8, // 控制单个文件下分片上传并发数，在同园区上传可以设置较大的并发数
-      ChunkSize: 1024 * 1024 * 8 // 控制分片大小，单位 B，在同园区上传可以设置较大的分片大小
-    });
     this.thunkDir = "thunk";
-    this.isLocal = this.config.get("app.file.isLocal");
+  }
+
+  /**
+   * 优先读 app.file.driver；未配时兼容旧字段 app.file.isLocal
+   */
+  private resolveDriver(): FileDriver {
+    const driver = this.config.get<string>("app.file.driver");
+    if (driver === "local" || driver === "qiniu") {
+      return driver;
+    }
+    const isLocal = this.config.get<boolean>("app.file.isLocal");
+    return isLocal === false ? "qiniu" : "local";
+  }
+
+  private isLocalDriver(): boolean {
+    return this.resolveDriver() === "local";
+  }
+
+  private getEnvDir(): string {
+    return process.env.NODE_ENV === "production" ? "prod" : "test";
+  }
+
+  /** 仅允许白名单业务目录，禁止把任意 fileType 拼进路径 */
+  private getBizDir(fileType: string): string {
+    const allowed: Record<string, string> = {
+      avatar: "avatar",
+      driveScore: "driveScore"
+    };
+    return allowed[fileType] || "file";
+  }
+
+  /**
+   * 对象 key / 本地相对路径：{env}/{biz}/{md5}{ext}
+   */
+  private buildObjectKey(fileType: string, newFileName: string): string {
+    const prefix = (this.config.get<string>("qiniu.keyPrefix") || "").replace(/^\/+|\/+$/g, "");
+    const base = `${this.getEnvDir()}/${this.getBizDir(fileType)}/${newFileName}`;
+    return prefix ? `${prefix}/${base}` : base;
+  }
+
+  private joinUrl(domain: string, objectKey: string): string {
+    const base = (domain || "").replace(/\/+$/, "");
+    const key = objectKey.replace(/^\/+/, "").replace(/\\/g, "/");
+    return `${base}/${key}`;
+  }
+
+  private assertQiniuConfig() {
+    const accessKey = this.config.get<string>("qiniu.accessKey");
+    const secretKey = this.config.get<string>("qiniu.secretKey");
+    const bucket = this.config.get<string>("qiniu.bucket");
+    const domain = this.config.get<string>("qiniu.domain");
+    const missing: string[] = [];
+    if (!accessKey) missing.push("qiniu.accessKey");
+    if (!secretKey) missing.push("qiniu.secretKey");
+    if (!bucket) missing.push("qiniu.bucket");
+    if (!domain) missing.push("qiniu.domain");
+    if (missing.length) {
+      throw new Error(`七牛云配置不完整，缺少：${missing.join(", ")}`);
+    }
+  }
+
+  private resolveQiniuZone(): qiniu.conf.Zone {
+    const zoneName = (this.config.get<string>("qiniu.zone") || "z2").toLowerCase();
+    const zoneMap: Record<string, qiniu.conf.Zone> = {
+      z0: qiniu.zone.Zone_z0,
+      z1: qiniu.zone.Zone_z1,
+      z2: qiniu.zone.Zone_z2,
+      na0: qiniu.zone.Zone_na0,
+      as0: qiniu.zone.Zone_as0,
+      cn_east_2: qiniu.zone.Zone_cn_east_2
+    };
+    return zoneMap[zoneName] || qiniu.zone.Zone_z2;
+  }
+
+  private createUploadToken(objectKey: string): string {
+    this.assertQiniuConfig();
+    const accessKey = this.config.get<string>("qiniu.accessKey");
+    const secretKey = this.config.get<string>("qiniu.secretKey");
+    const bucket = this.config.get<string>("qiniu.bucket");
+    const mac = new qiniu.auth.digest.Mac(accessKey, secretKey);
+    const putPolicy = new qiniu.rs.PutPolicy({
+      scope: `${bucket}:${objectKey}`,
+      expires: 3600
+    });
+    return putPolicy.uploadToken(mac);
+  }
+
+  private createFormUploader(): qiniu.form_up.FormUploader {
+    const config = new qiniu.conf.Config({
+      zone: this.resolveQiniuZone(),
+      useHttpsDomain: true,
+      useCdnDomain: true
+    });
+    return new qiniu.form_up.FormUploader(config);
+  }
+
+  /**
+   * 服务端代传至七牛（form put）
+   */
+  private async putToQiniu(objectKey: string, body: Buffer | string): Promise<void> {
+    const uploadToken = this.createUploadToken(objectKey);
+    const formUploader = this.createFormUploader();
+    const putExtra = new qiniu.form_up.PutExtra();
+
+    try {
+      const result = await formUploader.put(uploadToken, objectKey, body, putExtra);
+      if (!result.ok()) {
+        const statusCode = result?.resp?.statusCode;
+        this.logger.error(`七牛上传失败 status=${statusCode} key=${objectKey}`);
+        throw new Error(`七牛上传失败，status=${statusCode}`);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(`七牛上传异常 key=${objectKey} msg=${message}`);
+      throw new Error(`七牛上传失败：${message}`);
+    }
   }
 
   /**
    * 单文件上传
-   * @param file
-   * @param fileType
-   * @returns
    */
   async singleFileUpload(file: Express.Multer.File, fileType: string) {
-    const fileSize = (file.size / 1024 / 1024).toFixed(2);
+    const fileSize = Number((file.size / 1024 / 1024).toFixed(2));
     if (fileSize > this.config.get("app.file.maxSize")) {
       return ResultData.fail(500, `文件大小不能超过${this.config.get("app.file.maxSize")}MB`);
     }
-    let res;
-    if (this.isLocal) {
-      res = this.saveFileLocal(file, fileType);
-    } else {
-      const targetDir = this.config.get("cos.location");
-      res = await this.saveFileCos(targetDir, file);
+
+    let res: { fileName: string; newFileName: string; url: string };
+    try {
+      if (this.isLocalDriver()) {
+        res = this.saveFileLocal(file, fileType);
+      } else {
+        res = await this.saveFileQiniu(file, fileType);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "上传失败";
+      return ResultData.fail(500, message);
     }
+
     const uploadId = generateUUID();
     await this.sysUploadEntityRep.save({
       uploadId,
@@ -65,10 +176,6 @@ export class UploadService {
     return ResultData.ok(res);
   }
 
-  /**
-   * 获取上传任务Id
-   * @returns
-   */
   getChunkUploadId() {
     const uploadId = generateUUID();
     return ResultData.ok({
@@ -76,9 +183,6 @@ export class UploadService {
     });
   }
 
-  /**
-   * 文件切片上传
-   */
   chunkFileUpload(file: Express.Multer.File, body: ChunkFileDto) {
     const rootPath = process.cwd();
     const baseDirPath = path.join(rootPath, this.config.get("app.file.location"));
@@ -95,11 +199,6 @@ export class UploadService {
     }
   }
 
-  /**
-   * 检查切片是否已上传
-   * @param uploadId
-   * @param index
-   */
   checkChunkFile(body) {
     const rootPath = process.cwd();
     const baseDirPath = path.join(rootPath, this.config.get("app.file.location"));
@@ -112,11 +211,6 @@ export class UploadService {
     }
   }
 
-  /**
-   * 递归创建目录 同步方法
-   * @param dirname
-   * @returns
-   */
   mkdirsSync(dirname) {
     if (fs.existsSync(dirname)) {
       return true;
@@ -128,9 +222,6 @@ export class UploadService {
     }
   }
 
-  /**
-   * 文件切片合并
-   */
   async chunkMergeFile(body: ChunkMergeFileDto) {
     const { uploadId, fileName } = body;
     const rootPath = process.cwd();
@@ -141,33 +232,52 @@ export class UploadService {
       return ResultData.fail(500, "文件不存在");
     }
 
-    //对文件重命名
     const newFileName = this.getNewFileName(fileName);
     const targetFile = path.join(baseDirPath, newFileName);
     await this.thunkStreamMerge(sourceFilesDir, targetFile);
-    //文件相对地址
-    const relativeFilePath = targetFile.replace(baseDirPath, "");
-    const url = path.join(this.config.get("app.file.domain"), fileName);
-    const key = path.join("test", relativeFilePath);
-    const data = {
-      fileName: key,
-      newFileName: newFileName,
-      url: url
-    };
-    const stats = fs.statSync(targetFile);
 
-    if (!this.isLocal) {
-      await this.uploadLargeFileCos(targetFile, key);
-      data.url = path.join(this.config.get("cos.domain"), key);
-      // 写入上传记录
+    const stats = fs.statSync(targetFile);
+    const fileBuffer = fs.readFileSync(targetFile);
+    const hash = cryptojs.createHash("md5").update(fileBuffer).digest("hex");
+    const hashedName = `${hash}${path.extname(newFileName)}`;
+    const objectKey = this.buildObjectKey("file", hashedName);
+
+    if (!this.isLocalDriver()) {
+      try {
+        await this.putToQiniu(objectKey, fileBuffer);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "上传失败";
+        return ResultData.fail(500, message);
+      } finally {
+        if (fs.existsSync(targetFile)) {
+          fs.unlinkSync(targetFile);
+        }
+      }
+
+      const data = {
+        fileName: objectKey,
+        newFileName: hashedName,
+        url: this.joinUrl(this.config.get("qiniu.domain"), objectKey)
+      };
       await this.sysUploadEntityRep.save({
         uploadId,
         ...data,
         ext: path.extname(data.newFileName),
-        size: stats.size
+        size: stats.size,
+        status: SuccessErrorEnum.SUCCESS
       });
       return ResultData.ok(data);
     }
+
+    const relativeFilePath = targetFile.replace(baseDirPath, "").replace(/\\/g, "/");
+    const serveRoot = this.config.get("app.file.serveRoot") || "";
+    const fileNamePath = `${serveRoot}${relativeFilePath}`.replace(/\\/g, "/");
+    const url = this.config.get("app.file.domain") + fileNamePath.replaceAll("\\", "/");
+    const data = {
+      fileName: fileNamePath,
+      newFileName: newFileName,
+      url: url
+    };
     await this.sysUploadEntityRep.save({
       uploadId,
       ...data,
@@ -177,11 +287,6 @@ export class UploadService {
     return ResultData.ok(data);
   }
 
-  /**
-   * 文件合并
-   * @param {string} sourceFiles 源文件目录
-   * @param {string} targetFile 目标文件路径
-   */
   async thunkStreamMerge(sourceFilesDir, targetFile) {
     const fileList = fs
       .readdirSync(sourceFilesDir)
@@ -201,15 +306,8 @@ export class UploadService {
     return callbackPromise;
   }
 
-  /**
-   * 合并每一个切片
-   * @param {Array} fileList 文件数据列表
-   * @param {WritableStream} fileWriteStream 最终的写入结果流
-   * @param {string} sourceFilesDir 源文件目录
-   */
   thunkStreamMergeProgress(fileList, fileWriteStream, sourceFilesDir, onResolve) {
     if (!fileList.length) {
-      // 删除临时目录
       fs.rmdirSync(sourceFilesDir, { recursive: true });
       onResolve();
       return;
@@ -217,41 +315,20 @@ export class UploadService {
 
     const { filePath: chunkFilePath } = fileList.shift();
     const currentReadStream = fs.createReadStream(chunkFilePath);
-
-    // 把结果往最终的生成文件上进行拼接
     currentReadStream.pipe(fileWriteStream, { end: false });
-
     currentReadStream.on("end", () => {
-      // 拼接完之后进入下一次循环
       this.thunkStreamMergeProgress(fileList, fileWriteStream, sourceFilesDir, onResolve);
     });
   }
 
-  /**
-   * 保存文件到本地
-   * @param file
-   * @param fileType
-   */
   saveFileLocal(file: Express.Multer.File, fileType: string) {
-    let fileDir = process.env.NODE_ENV === "production" ? "/prod" : "/test";
-    // 根据接口参数决定存储目录  append额外的参数必须在append文件之前，不然读不到
-    switch (fileType) {
-      case "avatar":
-        fileDir += "/avatar";
-        break;
-    }
-    //文件根目录
+    const fileDir = `/${this.getEnvDir()}/${this.getBizDir(fileType)}`;
     const baseDirPath = path.join(process.cwd(), this.config.get("app.file.location"));
-    //对文件名转码
     const originalname = iconv.decode(Buffer.from(file.originalname, "binary"), "utf8");
-    // 计算文件内容的哈希值 重新生成文件名
     const hash = cryptojs.createHash("md5").update(file.buffer).digest("hex");
     const newFileName = `${hash}${path.extname(originalname)}`;
-    //文件路径
     const targetFile = path.join(baseDirPath, fileDir, newFileName);
-    //文件目录
     const sourceFilesDir = path.dirname(targetFile);
-    //文件相对地址
     const relativeFilePath = targetFile.replace(baseDirPath, "");
 
     if (!fs.existsSync(sourceFilesDir)) {
@@ -259,9 +336,7 @@ export class UploadService {
     }
     fs.writeFileSync(targetFile, file.buffer);
 
-    //文件服务完整路径
     const fileName = path.join(this.config.get("app.file.serveRoot"), relativeFilePath);
-    // const url = path.join(this.config.get('app.file.domain'), fileName);
     const url = this.config.get("app.file.domain") + fileName.replaceAll("\\", "/");
     return {
       fileName: fileName,
@@ -269,11 +344,25 @@ export class UploadService {
       url: url
     };
   }
+
   /**
-   * 生成新的文件名
-   * @param originalname
-   * @returns
+   * 保存到七牛：key 与本地 avatar 规则一致 {env}/{biz}/{md5}{ext}
    */
+  async saveFileQiniu(file: Express.Multer.File, fileType: string) {
+    const originalname = iconv.decode(Buffer.from(file.originalname, "binary"), "utf8");
+    const hash = cryptojs.createHash("md5").update(file.buffer).digest("hex");
+    const newFileName = `${hash}${path.extname(originalname)}`;
+    const objectKey = this.buildObjectKey(fileType, newFileName);
+
+    await this.putToQiniu(objectKey, file.buffer);
+
+    return {
+      fileName: objectKey,
+      newFileName: newFileName,
+      url: this.joinUrl(this.config.get("qiniu.domain"), objectKey)
+    };
+  }
+
   getNewFileName(originalname: string): string {
     if (!originalname) {
       return originalname;
@@ -283,53 +372,6 @@ export class UploadService {
     return newFileNameArr.join(".");
   }
 
-  /**
-   *
-   * @param targetFile
-   * @param file
-   * @returns
-   */
-  async saveFileCos(targetDir: string, file: Express.Multer.File) {
-    //对文件名转码
-    const originalname = iconv.decode(Buffer.from(file.originalname, "binary"), "utf8");
-    //重新生成文件名加上时间戳
-    const newFileName = this.getNewFileName(originalname);
-    const targetFile = path.join(targetDir, newFileName);
-    await this.uploadCos(targetFile, file.buffer);
-    const url = path.join(this.config.get("cos.domain"), targetFile);
-    return {
-      fileName: targetFile,
-      newFileName: newFileName,
-      url: url
-    };
-  }
-
-  /**
-   * 普通文件上传cos
-   * @param targetFile
-   * @param uploadBody
-   * @returns
-   */
-  async uploadCos(targetFile: string, buffer: COS.UploadBody) {
-    const { statusCode } = await this.cosHeadObject(targetFile);
-    if (statusCode !== 200) {
-      //不存在
-      const data = await this.cos.putObject({
-        Bucket: this.config.get("cos.bucket"),
-        Region: this.config.get("cos.region"),
-        Key: targetFile,
-        Body: buffer
-      });
-      return path.dirname(data.Location);
-    }
-    return targetFile;
-  }
-
-  /**
-   * 获取分片上传结果
-   * @param uploadId
-   * @returns
-   */
   async getChunkUploadResult(uploadId: string) {
     const data = await this.sysUploadEntityRep.findOne({
       where: { uploadId },
@@ -347,61 +389,9 @@ export class UploadService {
   }
 
   /**
-   *  大文件上传cos
-   * @param sourceFile
-   * @param targetFile
-   * @returns
+   * 旧 COS 客户端直传授权：一期仅服务端代传七牛，此接口保留路径但明确废弃
    */
-  async uploadLargeFileCos(sourceFile: string, targetFile: string) {
-    const { statusCode } = await this.cosHeadObject(targetFile);
-    if (statusCode !== 200) {
-      //不存在
-      await this.cos.uploadFile({
-        Bucket: this.config.get("cos.bucket"),
-        Region: this.config.get("cos.region"),
-        Key: targetFile,
-        FilePath: sourceFile,
-        SliceSize: 1024 * 1024 * 5 /* 触发分块上传的阈值，超过5MB使用分块上传，非必须 */
-      });
-      await this.sysUploadEntityRep.update({ fileName: targetFile }, { status: SuccessErrorEnum.SUCCESS });
-    }
-    //删除本地文件
-    fs.unlinkSync(sourceFile);
-    return targetFile;
-  }
-
-  /**
-   * 检查cos资源是否存在
-   * @param directory
-   * @param key
-   * @returns
-   */
-  async cosHeadObject(targetFile: string) {
-    try {
-      return await this.cos.headObject({
-        Bucket: this.config.get("cos.bucket"),
-        Region: this.config.get("cos.region"),
-        Key: targetFile
-      });
-    } catch (error) {
-      return error;
-    }
-  }
-
-  /**
-   * 获取cos授权
-   * @returns
-   */
-  getAuthorization(Key: string) {
-    const authorization = COS.getAuthorization({
-      SecretId: this.config.get("cos.secretId"),
-      SecretKey: this.config.get("cos.secretKey"),
-      Method: "post",
-      Key: Key,
-      Expires: 60
-    });
-    return ResultData.ok({
-      sign: authorization
-    });
+  getAuthorization(_Key: string) {
+    return ResultData.fail(500, "已改为服务端代传七牛，客户端 COS 授权接口已废弃，请使用 POST /common/upload");
   }
 }

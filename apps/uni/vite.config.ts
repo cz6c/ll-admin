@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import process from 'node:process'
 import Uni from '@uni-helper/plugin-uni'
@@ -31,6 +32,13 @@ import vitePluginEruda from './scripts/vite-plugin-eruda'
 import { createCopyNativeResourcesPlugin } from './vite-plugins/copy-native-resources'
 import syncManifestPlugin from './vite-plugins/sync-manifest-plugins'
 import { WotResolver } from './wot-ui-resolver'
+
+const require = createRequire(import.meta.url)
+
+/** pnpm 嵌套安装时，补全 @wot-ui/ui 根路径以便解析 styles/* 等子路径 */
+function resolvePackageRoot(packageName: string): string {
+  return path.dirname(require.resolve(`${packageName}/package.json`))
+}
 
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode }) => {
@@ -175,6 +183,8 @@ export default defineConfig(({ command, mode }) => {
       alias: {
         '@': path.join(process.cwd(), './src'),
         '@img': path.join(process.cwd(), './src/static/images'),
+        // 仅 styles 子路径：避免整包 alias 导致小程序 chunk 输出绝对路径
+        '@wot-ui/ui/styles': path.join(resolvePackageRoot('@wot-ui/ui'), 'styles'),
       },
     },
     server: {

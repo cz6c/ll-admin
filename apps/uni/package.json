@@ -131,7 +131,7 @@
     "@dcloudio/uni-mp-xhs": "3.0.0-4070620250821001",
     "@dcloudio/uni-quickapp-webview": "3.0.0-4070620250821001",
     "@qiun/uni-ucharts": "2.5.0-20230101",
-    "@wot-ui/ui": "latest",
+    "@wot-ui/ui": "2.4.0",
     "alova": "^3.3.3",
     "dayjs": "1.11.10",
     "lodash-es": "^4.18.1",

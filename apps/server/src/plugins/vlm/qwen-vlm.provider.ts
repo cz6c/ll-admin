@@ -1,7 +1,8 @@
 /**
- * 多模态 VLM：OpenAI 兼容 chat/completions + 图片，结构化抽取工资条明细
+ * 多模态 VLM：OpenAI 兼容 chat/completions + 图片
  * 配置：aliyun.vlm.*（百炼优先）+ zhipu.vlm.*（免费视觉兜底）
  * 模型链：额度用尽/过期/不可用时切下一档并粘性跳过；解析失败与超时不切
+ * 能力：工资条结构化抽取 + 海报文字块抽取（共用模型链）
  */
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -15,6 +16,7 @@ import {
   type VlmProviderExtractResult,
   type VlmProviderMeta
 } from "./vlm-provider.interface";
+import type { PosterVlmExtractResult, PosterVlmTextItem } from "./poster-text.types";
 
 /** 未配 aliyun.vlm.models/model 时的默认百炼链（先烧短效） */
 const DEFAULT_ALIYUN_MODELS = [
@@ -35,6 +37,17 @@ const EXTRACT_SYSTEM_PROMPT = `你是工资条识别助手。根据图片提取�
 4. 单项 confidence 为 0~1；不确定时 warning 写中文提示
 输出形状：
 {"line_items":[{"key":"应发工资","value":"12000.00","confidence":0.9,"warning":""}],"confidence":"medium"}`;
+
+/** 海报抽字：要像素框，供按框擦除 */
+const POSTER_TEXT_SYSTEM_PROMPT = `你是海报文字提取助手。根据图片提取可见文字块，只输出 JSON，不要 markdown。
+规则：
+1. 每个独立文案块一条；同一行连续文字合并为一条
+2. box 为像素坐标 [x,y,w,h]，原点在图片左上角；必须落在图片宽高范围内
+3. color 为近似字色 #RRGGBB；fontSize 为估计像素字号（约等于文字框高度）
+4. 忽略右下角极小的「AI生成」类平台水印
+5. 不要编造图中不存在的文字
+输出形状：
+{"texts":[{"text":"主标题","box":[120,80,840,72],"color":"#FFD700","fontSize":64}]}`;
 
 interface ChatCompletionsResponse {
   choices?: Array<{
@@ -76,12 +89,45 @@ export class QwenVlmProvider implements VlmProvider {
    * @note 仅额度用尽、试用过期、模型无权限/不存在时切下一档；空结果与解析错误不切换
    */
   async extractSalarySlip(buffer: Buffer, mimeType = "image/jpeg"): Promise<VlmProviderExtractResult> {
+    return this.runModelChain(async endpoint => {
+      const imageDataUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
+      return this.extractSalaryWithModel({
+        ...endpoint,
+        imageDataUrl
+      });
+    });
+  }
+
+  /**
+   * 海报抽字：返回文案 + 像素框（共用工资条同一套模型链/粘性游标）
+   * @param imageSize 原图像素尺寸，写入 prompt 约束 box 范围
+   */
+  async extractPosterTexts(
+    buffer: Buffer,
+    mimeType = "image/jpeg",
+    imageSize: { width: number; height: number }
+  ): Promise<PosterVlmExtractResult> {
+    return this.runModelChain(async endpoint => {
+      const imageDataUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
+      return this.extractPosterWithModel({
+        ...endpoint,
+        imageDataUrl,
+        imageWidth: imageSize.width,
+        imageHeight: imageSize.height
+      });
+    });
+  }
+
+  /**
+   * 模型链执行器：额度/不可用切下一档；解析失败与超时不切
+   */
+  private async runModelChain<T extends { meta?: VlmProviderMeta }>(
+    runner: (endpoint: VlmEndpoint) => Promise<T>
+  ): Promise<T> {
     const endpoints = this.resolveEndpoints();
     if (!endpoints.length) {
       throw new VlmProviderError("vlm_not_configured");
     }
-
-    const imageDataUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
 
     if (this.modelCursor >= endpoints.length) {
       this.modelCursor = 0;
@@ -96,10 +142,7 @@ export class QwenVlmProvider implements VlmProvider {
       triedModels.push(label);
 
       try {
-        const extracted = await this.extractWithModel({
-          ...endpoint,
-          imageDataUrl
-        });
+        const extracted = await runner(endpoint);
         this.modelCursor = index;
         return {
           ...extracted,
@@ -207,17 +250,65 @@ export class QwenVlmProvider implements VlmProvider {
     return [...DEFAULT_ALIYUN_MODELS];
   }
 
-  /** 单档一次 chat/completions 抽取 */
-  private async extractWithModel(params: VlmEndpoint & { imageDataUrl: string }): Promise<VlmProviderExtractResult> {
-    const requestMeta: VlmProviderMeta = {
+  /** 单档：工资条抽取 */
+  private async extractSalaryWithModel(
+    params: VlmEndpoint & { imageDataUrl: string }
+  ): Promise<VlmProviderExtractResult> {
+    const requestMeta = this.buildRequestMeta(params);
+    const data = await this.callChatCompletions({
+      ...params,
+      systemPrompt: EXTRACT_SYSTEM_PROMPT,
+      userText: "请识别这张工资条并按约定输出 JSON。"
+    });
+    const content = this.readAssistantContent(data, requestMeta);
+    const parsed = parseVlmJson(content);
+    if (!parsed.line_items.length) {
+      throw new VlmProviderError("vlm_empty", {
+        ...requestMeta,
+        failReason: "no_line_items",
+        responsePreview: truncateText(content)
+      });
+    }
+    return {
+      line_items: parsed.line_items,
+      confidence: parsed.confidence,
+      raw: data,
+      meta: requestMeta
+    };
+  }
+
+  /** 单档：海报文字块抽取 */
+  private async extractPosterWithModel(
+    params: VlmEndpoint & { imageDataUrl: string; imageWidth: number; imageHeight: number }
+  ): Promise<PosterVlmExtractResult> {
+    const requestMeta = this.buildRequestMeta(params);
+    const data = await this.callChatCompletions({
+      ...params,
+      systemPrompt: POSTER_TEXT_SYSTEM_PROMPT,
+      userText: `图片宽 ${params.imageWidth} 像素，高 ${params.imageHeight} 像素。请提取海报文字并按约定输出 JSON。`
+    });
+    const content = this.readAssistantContent(data, requestMeta);
+    const texts = parsePosterTextsJson(content, params.imageWidth, params.imageHeight);
+    if (!texts.length) {
+      throw new VlmProviderError("vlm_empty", {
+        ...requestMeta,
+        failReason: "no_poster_texts",
+        responsePreview: truncateText(content)
+      });
+    }
+    return { texts, raw: data, meta: requestMeta };
+  }
+
+  private buildRequestMeta(params: VlmEndpoint): VlmProviderMeta {
+    return {
       vendor: params.vendor,
       model: params.model,
       baseUrl: params.baseUrl,
       timeoutMs: params.timeoutMs
     };
+  }
 
-    const data = await this.callChatCompletions(params);
-
+  private readAssistantContent(data: ChatCompletionsResponse, requestMeta: VlmProviderMeta): string {
     const remoteCode = data.code ?? data.error?.code;
     const remoteMessage = data.message || data.error?.message;
     if (remoteCode != null && remoteCode !== 0 && String(remoteCode) !== "200") {
@@ -236,22 +327,7 @@ export class QwenVlmProvider implements VlmProvider {
         responsePreview: truncateJson(data)
       });
     }
-
-    const parsed = parseVlmJson(content);
-    if (!parsed.line_items.length) {
-      throw new VlmProviderError("vlm_empty", {
-        ...requestMeta,
-        failReason: "no_line_items",
-        responsePreview: truncateText(content)
-      });
-    }
-
-    return {
-      line_items: parsed.line_items,
-      confidence: parsed.confidence,
-      raw: data,
-      meta: requestMeta
-    };
+    return content;
   }
 
   private toVlmProviderError(
@@ -281,16 +357,18 @@ export class QwenVlmProvider implements VlmProvider {
     });
   }
 
-  private async callChatCompletions(params: VlmEndpoint & { imageDataUrl: string }): Promise<ChatCompletionsResponse> {
+  private async callChatCompletions(
+    params: VlmEndpoint & { imageDataUrl: string; systemPrompt: string; userText: string }
+  ): Promise<ChatCompletionsResponse> {
     const body: Record<string, unknown> = {
       model: params.model,
       messages: [
-        { role: "system", content: EXTRACT_SYSTEM_PROMPT },
+        { role: "system", content: params.systemPrompt },
         {
           role: "user",
           content: [
             { type: "image_url", image_url: { url: params.imageDataUrl } },
-            { type: "text", text: "请识别这张工资条并按约定输出 JSON。" }
+            { type: "text", text: params.userText }
           ]
         }
       ]
@@ -385,6 +463,87 @@ function normalizeAssistantContent(content: string | Array<{ type?: string; text
     .map(part => (part.type === "text" || !part.type ? part.text || "" : ""))
     .join("")
     .trim();
+}
+
+/**
+ * 解析海报 texts JSON，并把 box 裁剪到图内
+ */
+function parsePosterTextsJson(content: string, imageWidth: number, imageHeight: number): PosterVlmTextItem[] {
+  const jsonText = extractJsonObject(content);
+  let data: unknown;
+  try {
+    data = JSON.parse(jsonText);
+  } catch {
+    throw new VlmProviderError("vlm_parse_error", {
+      failReason: "invalid_json",
+      responsePreview: truncateText(content)
+    });
+  }
+
+  const record = data as { texts?: unknown };
+  if (!Array.isArray(record.texts)) {
+    throw new VlmProviderError("vlm_parse_error", {
+      failReason: "missing_texts",
+      responsePreview: truncateText(content)
+    });
+  }
+
+  return record.texts
+    .map(item => normalizePosterTextItem(item, imageWidth, imageHeight))
+    .filter((item): item is PosterVlmTextItem => Boolean(item));
+}
+
+function normalizePosterTextItem(
+  item: unknown,
+  imageWidth: number,
+  imageHeight: number
+): PosterVlmTextItem | null {
+  const row = (item || {}) as {
+    text?: unknown;
+    box?: unknown;
+    color?: unknown;
+    fontSize?: unknown;
+  };
+  const text = String(row.text ?? "").trim();
+  if (!text) {
+    return null;
+  }
+
+  const boxRaw = Array.isArray(row.box) ? row.box.map(Number) : [];
+  if (boxRaw.length < 4 || boxRaw.some(n => !Number.isFinite(n))) {
+    return null;
+  }
+
+  let [x, y, w, h] = boxRaw;
+  // 兼容模型偶发输出 0~1 / 0~1000 归一化
+  if (w <= 1.5 && h <= 1.5 && imageWidth > 0 && imageHeight > 0) {
+    x *= imageWidth;
+    y *= imageHeight;
+    w *= imageWidth;
+    h *= imageHeight;
+  } else if (w <= 1000 && h <= 1000 && Math.max(x + w, y + h) <= 1000 && imageWidth > 1200) {
+    x = (x / 1000) * imageWidth;
+    y = (y / 1000) * imageHeight;
+    w = (w / 1000) * imageWidth;
+    h = (h / 1000) * imageHeight;
+  }
+
+  x = Math.max(0, Math.min(imageWidth - 1, Math.round(x)));
+  y = Math.max(0, Math.min(imageHeight - 1, Math.round(y)));
+  w = Math.max(1, Math.min(imageWidth - x, Math.round(w)));
+  h = Math.max(1, Math.min(imageHeight - y, Math.round(h)));
+
+  const fontSizeRaw = Number(row.fontSize);
+  const color = String(row.color ?? "").trim();
+  return {
+    text,
+    x,
+    y,
+    width: w,
+    height: h,
+    color: /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color) ? color : undefined,
+    fontSize: Number.isFinite(fontSizeRaw) ? Math.max(12, Math.round(fontSizeRaw)) : Math.max(12, h)
+  };
 }
 
 function parseVlmJson(content: string): { line_items: VlmLineItem[]; confidence: VlmConfidence } {

@@ -72,9 +72,7 @@ perm:
       - { path: '/auth/wxLogin', method: 'POST' }
       - { path: '/refreshToken', method: 'POST' }
       - { path: '/common/area/trees', method: 'GET' }
-      - { path: '/common/upload', method: 'POST' }
-      - { path: '/tasks', method: 'POST' }
-      - { path: '/tasks/delete', method: 'GET' }
+      - { path: '/posterEdit/extractText', method: 'POST' }
 
 mail:
   host: 'smtp.example.com'

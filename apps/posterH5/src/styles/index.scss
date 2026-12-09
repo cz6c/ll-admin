@@ -1,0 +1,48 @@
+:root {
+  --poster-bg: #f2f3f5;
+  --poster-header-h: 46px;
+  --poster-safe-bottom: env(safe-area-inset-bottom, 0px);
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: var(--poster-bg);
+  font-family:
+    "PingFang SC",
+    "Microsoft YaHei",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+/* 只禁整页纵向滚动，避免 position:fixed 破坏底栏横滑与安全区 */
+body.poster-lock-scroll {
+  overflow: hidden;
+  height: 100%;
+}
+
+/* 防止 Toast 文案被画布/主题盖住或渲染成空白块 */
+.van-toast {
+  z-index: 4000 !important;
+  max-width: 80vw;
+  padding: 10px 14px;
+}
+
+.van-toast__text {
+  color: #fff;
+  font-size: 14px;
+  line-height: 1.4;
+  word-break: break-word;
+  white-space: pre-wrap;
+}

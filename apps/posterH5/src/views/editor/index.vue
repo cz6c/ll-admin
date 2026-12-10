@@ -1,61 +1,165 @@
 <script setup lang="ts">
 /**
  * 海报轻改编辑页
- * 主流程：选图 → 画笔擦除 / 叠字贴纸 → 保存
- * 智能提取为附加：VLM 抽字 + 自动 mask 擦除后全量替换
+ * 标题栏仅关闭+标题；其下顶部操作栏：撤销 / 反向撤销 + 保存
+ * 智能提取在擦除态；底栏分层：主栏 ← 素材列表 ← 选中操作栏 ← 功能弹层
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { showConfirmDialog, showLoadingToast, showToast } from "vant"
 import type { fabric } from "fabric"
-import { STICKER_CATALOG } from "@/assets/stickers/catalog"
 import { extractPosterText } from "@/api/posterEdit"
-import { createPosterCanvas } from "@/composables/usePosterCanvas"
+import CropOverlay from "@/components/CropOverlay.vue"
+import EditorSheet from "@/components/EditorSheet.vue"
+import FlipActions from "@/components/FlipActions.vue"
+import LayerActions from "@/components/LayerActions.vue"
+import MaterialPicker from "@/components/MaterialPicker.vue"
+import NudgeActions from "@/components/NudgeActions.vue"
+import TextSortActions from "@/components/TextSortActions.vue"
+import TextSpacingForm from "@/components/TextSpacingForm.vue"
+import {
+  createPosterCanvas,
+  type CropFrame,
+  type PosterLayerItem,
+  type TextDirection,
+  type TextListStyle
+} from "@/composables/usePosterCanvas"
 import { inpaintTextBoxes, inpaintWithHostBrushMask } from "@/utils/miganInpaint"
 import { mapExtractErrorMessage } from "@/utils/ocrErrorMessage"
 
 defineOptions({ name: "PosterEditor" })
 
+type FooterMode = "main" | "textList" | "imageList" | "textEdit" | "imageEdit" | "erase" | "crop"
+type SheetMode = "style" | "layout" | "sort" | "spacing" | "layer" | "nudge" | "flip" | "material"
+
 const workspaceRef = ref<HTMLElement | null>(null)
 const canvasEl = ref<HTMLCanvasElement | null>(null)
 const brushCanvasEl = ref<HTMLCanvasElement | null>(null)
-const fileInputRef = ref<HTMLInputElement | null>(null)
+const bgInputRef = ref<HTMLInputElement | null>(null)
+const imageInputRef = ref<HTMLInputElement | null>(null)
 
 const hasContent = ref(false)
-const hasSelection = ref(false)
 const canUndo = ref(false)
 const canRedo = ref(false)
-const eraseMode = ref(false)
+/** 底栏栈：顶层为当前展示；失焦时清空回 main */
+const footerStack = ref<FooterMode[]>(["main"])
+const sheetStack = ref<SheetMode[]>([])
 const brushSize = ref(28)
 const hasBrushStroke = ref(false)
-const panel = ref<"none" | "text" | "sticker">("none")
-const draftText = ref("请输入文案")
+const textLayers = ref<PosterLayerItem[]>([])
+const imageLayers = ref<PosterLayerItem[]>([])
 const draftFontSize = ref(28)
 const draftColor = ref("#222222")
+const draftCharSpacing = ref(0)
+const draftLineHeightPct = ref(116)
+const draftListStyle = ref<TextListStyle | null>(null)
+const draftTextDir = ref<TextDirection>("horizontal")
+const cropFrame = ref<CropFrame | null>(null)
+const materialFrame = ref<CropFrame | null>(null)
+/** add=从图片列表添加；replace=换图 */
+const imagePickMode = ref<"add" | "replace">("add")
 
 const poster = createPosterCanvas()
 
 let brushCtx: CanvasRenderingContext2D | null = null
 let drawing = false
 let lastPt: { x: number; y: number } | null = null
+/** 程序性切栈时忽略 selection 回调，避免误回主栏 */
+let navLock = false
 
-const panelModel = computed({
-  get: () => panel.value !== "none",
-  set: (v: boolean) => {
-    if (!v) panel.value = "none"
-  }
-})
+const footerMode = computed(() => footerStack.value[footerStack.value.length - 1] || "main")
+const sheetMode = computed(() => sheetStack.value[sheetStack.value.length - 1] || null)
+const eraseMode = computed(() => footerMode.value === "erase")
+const showMainBar = computed(() => footerMode.value === "main" && !sheetMode.value)
+const showTextList = computed(() => footerMode.value === "textList" && !sheetMode.value)
+const showImageList = computed(() => footerMode.value === "imageList" && !sheetMode.value)
+const showTextEdit = computed(() => footerMode.value === "textEdit" && !sheetMode.value)
+const showImageEdit = computed(() => footerMode.value === "imageEdit" && !sheetMode.value)
+const cropping = computed(() => footerMode.value === "crop" || Boolean(cropFrame.value))
 
-/** 底栏：擦除为主能力，其余为叠层工具 */
-const bottomTools = [
-  { key: "erase", label: "擦除", icon: "brush-o" },
+const mainTools = [
+  { key: "template", label: "换模板", icon: "apps-o" },
   { key: "text", label: "文字", icon: "font-o" },
-  { key: "sticker", label: "贴纸", icon: "photo-o" },
-  { key: "layout", label: "排版", icon: "column" },
-  { key: "swap", label: "换图", icon: "exchange" }
+  { key: "image", label: "图片", icon: "photo-o" },
+  { key: "erase", label: "擦除", icon: "brush-o" }
+]
+
+const textTools = [
+  { key: "style", label: "样式", icon: "font-o" },
+  { key: "layout", label: "排版", icon: "bars" },
+  { key: "sort", label: "排序", icon: "orders-o" },
+  { key: "spacing", label: "间距", icon: "ellipsis" },
+  { key: "layer", label: "图层", icon: "cluster-o" },
+  { key: "nudge", label: "微调", icon: "aim" }
+]
+
+const imageTools = [
+  { key: "material", label: "换图", icon: "photo-o" },
+  { key: "crop", label: "裁剪", icon: "crop" },
+  { key: "flip", label: "翻转", icon: "exchange" },
+  { key: "layer", label: "图层", icon: "cluster-o" },
+  { key: "nudge", label: "微调", icon: "aim" }
 ]
 
 function toast(message: string) {
   showToast({ message, duration: 2200 })
+}
+
+function todo(name: string) {
+  toast(`${name}待开发`)
+}
+
+function refreshLayers() {
+  textLayers.value = poster.listTextLayers()
+  imageLayers.value = poster.listImageLayers()
+}
+
+function syncTextDraftFromActive() {
+  const obj = poster.getActiveObject() as fabric.IText | null
+  if (!obj || poster.getActiveKind() !== "text") return
+  draftFontSize.value = Number(obj.fontSize) || 28
+  draftColor.value = typeof obj.fill === "string" ? obj.fill : "#222222"
+  draftCharSpacing.value = Number(obj.charSpacing) || 0
+  draftLineHeightPct.value = Math.round((Number(obj.lineHeight) || 1.16) * 100)
+  draftTextDir.value = poster.getTextDirection()
+}
+
+function refreshFlags() {
+  hasContent.value = poster.hasContent()
+  canUndo.value = poster.canUndo()
+  canRedo.value = poster.canRedo()
+  refreshLayers()
+}
+
+function pushFooter(mode: FooterMode) {
+  const top = footerStack.value[footerStack.value.length - 1]
+  if (top === mode) return
+  footerStack.value = [...footerStack.value, mode]
+}
+
+function popFooter() {
+  if (footerStack.value.length <= 1) {
+    footerStack.value = ["main"]
+    return
+  }
+  footerStack.value = footerStack.value.slice(0, -1)
+}
+
+function resetToMain() {
+  sheetStack.value = []
+  footerStack.value = ["main"]
+}
+
+function pushSheet(mode: SheetMode) {
+  const top = sheetStack.value[sheetStack.value.length - 1]
+  if (top === mode) return
+  sheetStack.value = [...sheetStack.value, mode]
+}
+
+function popSheet() {
+  if (!sheetStack.value.length) return
+  sheetStack.value = sheetStack.value.slice(0, -1)
+  syncTextDraftFromActive()
+  refreshFlags()
 }
 
 function measureAndMount() {
@@ -79,21 +183,129 @@ function syncBrushCanvasSize(w: number, h: number) {
   if (brush.width !== w || brush.height !== h) {
     brush.width = w
     brush.height = h
-    brushCtx = brush.getContext("2d")
+    brushCtx = brush.getContext("2d", { willReadFrequently: true })
     hasBrushStroke.value = false
   } else if (!brushCtx) {
-    brushCtx = brush.getContext("2d")
+    brushCtx = brush.getContext("2d", { willReadFrequently: true })
   }
 }
 
-function refreshFlags() {
-  hasContent.value = poster.hasContent()
-  hasSelection.value = Boolean(poster.getActiveObject())
-  canUndo.value = poster.canUndo()
-  canRedo.value = poster.canRedo()
+function endCropIfNeeded() {
+  if (!poster.isCropping()) {
+    cropFrame.value = null
+    materialFrame.value = null
+    if (footerMode.value === "crop") popFooter()
+    return
+  }
+  poster.exitCrop()
+  cropFrame.value = null
+  materialFrame.value = null
+  if (footerMode.value === "crop") popFooter()
+  refreshFlags()
 }
 
-async function onPickFile(event: Event) {
+function finishCropKeepEdit() {
+  endCropIfNeeded()
+  // 完成后仍停在图片编辑层
+  if (poster.getActiveKind() === "image" && footerMode.value !== "imageEdit") {
+    pushFooter("imageEdit")
+  }
+}
+
+function openSheet(mode: SheetMode) {
+  if (poster.isCropping()) endCropIfNeeded()
+  syncTextDraftFromActive()
+  pushSheet(mode)
+}
+
+/** 关闭当前弹层，露出上一层（编辑栏或列表） */
+function closeTopSheet() {
+  popSheet()
+}
+
+/** 编辑栏「返回」：回到素材列表层（非失焦回主栏） */
+function backFromEdit() {
+  navLock = true
+  if (sheetStack.value.length) {
+    popSheet()
+    navLock = false
+    return
+  }
+  if (poster.isCropping()) {
+    endCropIfNeeded()
+    navLock = false
+    return
+  }
+  const kind = poster.getActiveKind()
+  poster.discardSelection()
+  // 回到对应素材列表层
+  sheetStack.value = []
+  if (kind === "text") {
+    footerStack.value = ["main", "textList"]
+  } else if (kind === "image") {
+    footerStack.value = ["main", "imageList"]
+  } else if (footerMode.value === "textEdit") {
+    footerStack.value = ["main", "textList"]
+  } else if (footerMode.value === "imageEdit") {
+    footerStack.value = ["main", "imageList"]
+  } else {
+    popFooter()
+  }
+  refreshFlags()
+  navLock = false
+}
+
+function onSelectionChange() {
+  refreshFlags()
+  if (navLock || eraseMode.value) return
+
+  const kind = poster.getActiveKind()
+
+  if (poster.isCropping() && kind !== "image") {
+    endCropIfNeeded()
+  }
+
+  // 文字输入中仍视为选中，避免双击进输入后底栏被清掉
+  const active = poster.getActiveObject() as fabric.IText | null
+  const textEditing = Boolean(active && (active as fabric.IText).isEditing)
+
+  // 失焦：整栈回到主底栏（输入态除外）
+  if (!kind && !textEditing) {
+    sheetStack.value = []
+    if (footerMode.value === "textEdit" || footerMode.value === "imageEdit" || footerMode.value === "crop") {
+      resetToMain()
+    }
+    return
+  }
+
+  if (kind === "text" || textEditing) {
+    syncTextDraftFromActive()
+    if (footerMode.value === "textEdit" || footerMode.value === "crop") return
+    if (!footerStack.value.includes("textList")) {
+      footerStack.value = ["main", "textList", "textEdit"]
+    } else {
+      footerStack.value = [
+        ...footerStack.value.filter(m => m !== "textEdit" && m !== "imageEdit" && m !== "crop"),
+        "textEdit"
+      ]
+    }
+    return
+  }
+
+  if (kind === "image") {
+    if (footerMode.value === "crop" || footerMode.value === "imageEdit") return
+    if (!footerStack.value.includes("imageList")) {
+      footerStack.value = ["main", "imageList", "imageEdit"]
+    } else {
+      footerStack.value = [
+        ...footerStack.value.filter(m => m !== "textEdit" && m !== "imageEdit" && m !== "crop"),
+        "imageEdit"
+      ]
+    }
+  }
+}
+
+async function onBgFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ""
@@ -101,12 +313,41 @@ async function onPickFile(event: Event) {
   exitEraseMode()
   const keep = hasContent.value
   await poster.loadBackgroundFromFile(file, keep)
+  resetToMain()
   refreshFlags()
   toast(keep ? "已换底图（保留图层）" : "已载入底图")
 }
 
-function openPicker() {
-  fileInputRef.value?.click()
+async function onImageFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ""
+  if (!file) return
+  const url = URL.createObjectURL(file)
+  try {
+    if (imagePickMode.value === "replace") {
+      await poster.replaceActiveSticker(url)
+      toast("已替换图片")
+      if (sheetMode.value === "material") popSheet()
+    } else {
+      await poster.addSticker(url)
+      toast("已添加图片")
+      sheetStack.value = []
+      footerStack.value = ["main", "imageList", "imageEdit"]
+    }
+    refreshFlags()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function openBgPicker() {
+  bgInputRef.value?.click()
+}
+
+function openImagePicker(mode: "add" | "replace") {
+  imagePickMode.value = mode
+  imageInputRef.value?.click()
 }
 
 function enterEraseMode() {
@@ -118,8 +359,10 @@ function enterEraseMode() {
     toast("缺少源图，请重新选图后再擦除")
     return
   }
-  panel.value = "none"
-  eraseMode.value = true
+  sheetStack.value = []
+  endCropIfNeeded()
+  poster.discardSelection()
+  footerStack.value = ["main", "erase"]
   poster.setInteractionEnabled(false)
   clearBrush()
   toast("涂抹要去掉的区域，然后点「开始擦除」")
@@ -127,7 +370,7 @@ function enterEraseMode() {
 
 function exitEraseMode() {
   if (!eraseMode.value) return
-  eraseMode.value = false
+  footerStack.value = ["main"]
   drawing = false
   lastPt = null
   clearBrush()
@@ -216,7 +459,6 @@ async function applyBrushErase() {
   })
   try {
     const hostMask = brushCtx.getImageData(0, 0, brush.width, brush.height)
-    // fit 仅作兼容；mask 缩放按源图像素 + 宿主画布 letterbox 自行计算
     const erased = await inpaintWithHostBrushMask(source, hostMask, fit, message => {
       loading.message = message
     })
@@ -239,7 +481,6 @@ async function confirmExtract() {
     toast("请先选择海报图片")
     return
   }
-  exitEraseMode()
   try {
     await showConfirmDialog({
       title: "智能提取文字",
@@ -248,6 +489,7 @@ async function confirmExtract() {
   } catch {
     return
   }
+  exitEraseMode()
 
   const loading = showLoadingToast({
     message: "智能提取中…",
@@ -271,8 +513,8 @@ async function confirmExtract() {
       erased.width || result.width,
       erased.height || result.height
     )
+    resetToMain()
     refreshFlags()
-    panel.value = "none"
     loading.close()
     await nextTick()
     toast(`已提取 ${result.texts.length} 处文字`)
@@ -285,80 +527,201 @@ async function confirmExtract() {
   }
 }
 
-function openTextPanel() {
-  exitEraseMode()
-  const obj = poster.getActiveObject() as { text?: string; fontSize?: number; fill?: string; type?: string } | null
-  if (obj && (obj.type === "i-text" || obj.type === "text")) {
-    draftText.value = obj.text || ""
-    draftFontSize.value = Number(obj.fontSize) || 28
-    draftColor.value = typeof obj.fill === "string" ? obj.fill : "#222222"
-  } else {
-    draftText.value = "请输入文案"
-    draftFontSize.value = 28
-    draftColor.value = "#222222"
-  }
-  panel.value = "text"
-}
-
-function onTool(key: string) {
-  if (key === "erase") {
-    if (eraseMode.value) {
-      exitEraseMode()
-      return
-    }
-    enterEraseMode()
+function onMainTool(key: string) {
+  if (key === "template") {
+    todo("换模板")
     return
   }
   if (key === "text") {
-    openTextPanel()
+    exitEraseMode()
+    refreshLayers()
+    footerStack.value = ["main", "textList"]
     return
   }
-  if (key === "sticker") {
+  if (key === "image") {
     exitEraseMode()
-    panel.value = "sticker"
+    refreshLayers()
+    footerStack.value = ["main", "imageList"]
     return
   }
-  if (key === "layout") {
-    exitEraseMode()
+  if (key === "erase") {
+    enterEraseMode()
+  }
+}
+
+function closeListToMain() {
+  sheetStack.value = []
+  endCropIfNeeded()
+  poster.discardSelection()
+  resetToMain()
+}
+
+function onPickTextLayer(id: string) {
+  poster.selectById(id)
+  footerStack.value = ["main", "textList", "textEdit"]
+  syncTextDraftFromActive()
+}
+
+function onPickImageLayer(id: string) {
+  poster.selectById(id)
+  footerStack.value = ["main", "imageList", "imageEdit"]
+}
+
+function onDeleteLayer(id: string, kind: "text" | "image") {
+  poster.deleteById(id)
+  refreshLayers()
+  if (kind === "text" && !textLayers.value.length) {
+    footerStack.value = ["main", "textList"]
+  }
+  if (kind === "image" && !imageLayers.value.length) {
+    footerStack.value = ["main", "imageList"]
+  }
+}
+
+function addTextLayer() {
+  poster.addText("请输入文案")
+  footerStack.value = ["main", "textList", "textEdit"]
+  syncTextDraftFromActive()
+  refreshFlags()
+}
+
+function openAddImageSheet() {
+  imagePickMode.value = "add"
+  openSheet("material")
+}
+
+function onCopyActive() {
+  poster.duplicateActive()
+  refreshFlags()
+}
+
+function onTextTool(key: string) {
+  if (key === "style" || key === "layout" || key === "sort" || key === "spacing" || key === "layer" || key === "nudge") {
+    openSheet(key)
+  }
+}
+
+function onImageTool(key: string) {
+  if (key === "crop") {
+    startCrop()
+    return
+  }
+  if (key === "material") {
+    imagePickMode.value = "replace"
+    openSheet("material")
+    return
+  }
+  if (key === "flip" || key === "layer" || key === "nudge") {
+    openSheet(key)
+  }
+}
+
+function startCrop() {
+  sheetStack.value = []
+  const session = poster.enterCrop()
+  if (!session) {
+    toast("请先选中图片")
+    return
+  }
+  cropFrame.value = session.cropFrame
+  materialFrame.value = session.materialFrame
+  pushFooter("crop")
+  toast("拖动图片或拖拽裁剪框四角")
+}
+
+function onCropFrameUpdate(frame: CropFrame) {
+  cropFrame.value = frame
+  poster.setCropFrame(frame)
+}
+
+function onLayerAction(action: "front" | "forward" | "backward" | "back") {
+  if (action === "front") poster.bringToFront()
+  else if (action === "forward") poster.bringForward()
+  else if (action === "backward") poster.sendBackwards()
+  else poster.sendToBack()
+}
+
+function onNudge(dx: number, dy: number) {
+  poster.nudgeActive(dx, dy)
+}
+
+function onFlip(axis: "x" | "y") {
+  poster.flipActive(axis)
+}
+
+function onSortPick(style: TextListStyle) {
+  draftListStyle.value = style
+  poster.applyTextListStyle(style)
+}
+
+function onFontSizeChange(v: number) {
+  draftFontSize.value = v
+  poster.applyTextStyle({ fontSize: v })
+}
+
+function onColorChange() {
+  poster.applyTextStyle({ fill: draftColor.value })
+}
+
+function onTextStyleAction(action: string) {
+  if (action === "bold") {
     const obj = poster.getActiveObject() as fabric.IText | null
-    if (!obj) {
-      toast("请先选中对象")
-      return
-    }
-    obj.set("textAlign", "center")
-    poster.canvas()?.requestRenderAll()
-    toast("已居中对齐")
+    const cur = obj?.fontWeight
+    poster.applyTextStyle({ fontWeight: cur === "bold" || cur === 700 ? "normal" : "bold" })
     return
   }
-  if (key === "swap") {
-    exitEraseMode()
-    openPicker()
+  if (action === "italic") {
+    const obj = poster.getActiveObject() as fabric.IText | null
+    poster.applyTextStyle({ fontStyle: obj?.fontStyle === "italic" ? "normal" : "italic" })
+    return
+  }
+  if (action === "underline") {
+    const obj = poster.getActiveObject() as fabric.IText | null
+    poster.applyTextStyle({ underline: !obj?.underline })
+    return
+  }
+  if (action === "linethrough") {
+    const obj = poster.getActiveObject() as fabric.IText | null
+    poster.applyTextStyle({ linethrough: !obj?.linethrough })
+    return
   }
 }
 
-function applyDraftText() {
-  const obj = poster.getActiveObject() as fabric.IText | null
-  if (obj && (obj.type === "i-text" || obj.type === "text")) {
-    obj.set({
-      text: draftText.value,
-      fontSize: draftFontSize.value,
-      fill: draftColor.value
-    })
-    poster.canvas()?.requestRenderAll()
+/** 单个方向按钮：点击在水平/垂直间切换，不做高亮态 */
+function toggleTextDirection() {
+  const next: TextDirection = draftTextDir.value === "horizontal" ? "vertical" : "horizontal"
+  draftTextDir.value = next
+  poster.setTextDirection(next)
+}
+
+function onAlign(align: "left" | "center" | "right") {
+  poster.applyTextAlign(align)
+}
+
+watch([draftCharSpacing, draftLineHeightPct], () => {
+  if (sheetMode.value !== "spacing") return
+  poster.applyTextStyle({
+    charSpacing: draftCharSpacing.value,
+    lineHeight: draftLineHeightPct.value / 100
+  })
+})
+
+async function onMaterialPick(src: string) {
+  if (imagePickMode.value === "replace") {
+    await poster.replaceActiveSticker(src)
+    toast("已替换图片")
+    popSheet()
   } else {
-    poster.addText(draftText.value)
-    const created = poster.getActiveObject() as fabric.IText | null
-    created?.set({ fontSize: draftFontSize.value, fill: draftColor.value })
-    poster.canvas()?.requestRenderAll()
+    await poster.addSticker(src)
+    toast("已添加图片")
+    sheetStack.value = []
+    footerStack.value = ["main", "imageList", "imageEdit"]
   }
-  panel.value = "none"
   refreshFlags()
 }
 
-async function addSticker(src: string) {
-  await poster.addSticker(src)
-  panel.value = "none"
-  refreshFlags()
+function onMaterialUpload() {
+  openImagePicker(imagePickMode.value)
 }
 
 function onSave() {
@@ -366,6 +729,7 @@ function onSave() {
     toast("请先选择图片")
     return
   }
+  endCropIfNeeded()
   exitEraseMode()
   const dataUrl = poster.exportPngDataUrl()
   const a = document.createElement("a")
@@ -380,14 +744,20 @@ function onUndo() {
     clearBrush()
     return
   }
+  sheetStack.value = []
+  endCropIfNeeded()
   poster.undo()
   refreshFlags()
+  onSelectionChange()
 }
 
 function onRedo() {
   if (eraseMode.value) return
+  sheetStack.value = []
+  endCropIfNeeded()
   poster.redo()
   refreshFlags()
+  onSelectionChange()
 }
 
 watch(eraseMode, enabled => {
@@ -404,8 +774,12 @@ onMounted(async () => {
   document.body.classList.add("poster-lock-scroll")
   await nextTick()
   measureAndMount()
-  poster.onSelectionChange(() => refreshFlags())
+  poster.onSelectionChange(() => onSelectionChange())
   poster.onHistoryChange(() => refreshFlags())
+  poster.onCropFramesChange(session => {
+    cropFrame.value = session?.cropFrame ?? null
+    materialFrame.value = session?.materialFrame ?? null
+  })
   window.addEventListener("resize", measureAndMount)
 })
 
@@ -419,20 +793,52 @@ onBeforeUnmount(() => {
 <template>
   <div class="editor-page">
     <header class="editor-header">
-      <button type="button" class="ghost" aria-label="关闭" @click="panel = 'none'; exitEraseMode()">
+      <button type="button" class="ghost" aria-label="关闭" @click="closeListToMain(); exitEraseMode()">
         <van-icon name="cross" />
       </button>
-      <h1>{{ eraseMode ? "画笔擦除" : "海报轻改" }}</h1>
-      <button type="button" class="save" @click="onSave">保存</button>
+      <h1>
+        {{
+          eraseMode
+            ? "画笔擦除"
+            : cropping
+              ? "裁剪图片"
+              : showTextList
+                ? "编辑文字"
+                : showImageList
+                  ? "编辑图片"
+                  : "海报轻改"
+        }}
+      </h1>
+      <span class="header-spacer" aria-hidden="true" />
     </header>
+
+    <!-- 顶部操作栏：在标题栏下方、画布上方（非页面标题栏） -->
+    <div class="top-ops">
+      <div class="top-ops-left">
+        <button type="button" class="hist-btn" :disabled="!canUndo" @click="onUndo">
+          <van-icon name="revoke" />
+          <span>撤销</span>
+        </button>
+        <button type="button" class="hist-btn" :disabled="!canRedo" @click="onRedo">
+          <van-icon name="replay" />
+          <span>反向撤销</span>
+        </button>
+      </div>
+      <button type="button" class="save" @click="onSave">保存</button>
+    </div>
 
     <main ref="workspaceRef" class="workspace">
       <div v-if="!hasContent" class="empty">
         <p>选择一张产品图或宣传海报</p>
-        <van-button type="primary" round @click="openPicker">选择图片</van-button>
-        <p class="hint">可用「擦除」涂抹去字；「智能提取」可一键拆成可编辑文字</p>
+        <van-button type="primary" round @click="openBgPicker">选择图片</van-button>
+        <p class="hint">底栏可管理文字/图片素材；擦除内可用智能提取</p>
       </div>
       <canvas ref="canvasEl" class="fabric-canvas" />
+      <CropOverlay
+        :crop-frame="cropFrame"
+        :material-frame="materialFrame"
+        @update:crop-frame="onCropFrameUpdate"
+      />
       <canvas
         v-show="eraseMode"
         ref="brushCanvasEl"
@@ -442,11 +848,6 @@ onBeforeUnmount(() => {
         @pointerup="onBrushPointerUp"
         @pointercancel="onBrushPointerUp"
       />
-      <div v-if="hasSelection && !eraseMode" class="float-bar">
-        <button type="button" @click="poster.sendBackwards(); refreshFlags()">下移</button>
-        <button type="button" @click="poster.bringForward(); refreshFlags()">上移</button>
-        <button type="button" class="danger" @click="poster.deleteActive(); refreshFlags()">删除</button>
-      </div>
     </main>
 
     <footer class="editor-footer">
@@ -456,83 +857,177 @@ onBeforeUnmount(() => {
         <span class="erase-size">{{ brushSize }}</span>
         <button type="button" class="erase-link" @click="clearBrush">清空</button>
         <button type="button" class="erase-link" @click="exitEraseMode">取消</button>
+        <button type="button" class="ai-btn" @click="confirmExtract">
+          <van-icon name="aim" />
+          <span>智能提取</span>
+        </button>
         <button type="button" class="erase-apply" :disabled="!hasBrushStroke" @click="applyBrushErase">
           开始擦除
         </button>
       </div>
 
-      <div v-else class="history-row">
-        <button type="button" :disabled="!canUndo" @click="onUndo">
-          <van-icon name="revoke" />
-          <span>撤销</span>
-        </button>
-        <button type="button" :disabled="!canRedo" @click="onRedo">
-          <van-icon name="replay" />
-          <span>重做</span>
-        </button>
-        <span class="spacer" />
-        <button type="button" class="ai-btn" @click="confirmExtract">
-          <van-icon name="aim" />
-          <span>智能提取</span>
-        </button>
-      </div>
+      <template v-else>
+        <EditorSheet v-if="sheetMode" :show="true" @close="closeTopSheet" @confirm="closeTopSheet">
+          <div v-if="sheetMode === 'style'" class="sheet-block">
+            <div class="action-row">
+              <button type="button" class="tool" @click="onTextStyleAction('bold')"><b>B</b><span>加粗</span></button>
+              <button type="button" class="tool" @click="onTextStyleAction('italic')"><i>I</i><span>斜体</span></button>
+              <button type="button" class="tool" @click="onTextStyleAction('underline')">
+                <span class="u">U</span><span>下划线</span>
+              </button>
+              <button type="button" class="tool" @click="onTextStyleAction('linethrough')">
+                <span class="s">T</span><span>删除线</span>
+              </button>
+              <button type="button" class="tool" @click="toggleTextDirection">
+                <span>{{ draftTextDir === "horizontal" ? "一" : "丨" }}</span>
+                <span>方向</span>
+              </button>
+            </div>
+            <div class="slider-row">
+              <span>文字大小</span>
+              <van-slider :model-value="draftFontSize" :min="12" :max="96" @update:model-value="onFontSizeChange" />
+              <span>{{ draftFontSize }}</span>
+            </div>
+            <div class="slider-row">
+              <span>颜色</span>
+              <input v-model="draftColor" type="color" @change="onColorChange" />
+            </div>
+          </div>
 
-      <div class="tool-bar-wrap">
-        <nav class="tool-bar">
-          <button
-            v-for="item in bottomTools"
-            :key="item.key"
-            type="button"
-            class="tool"
-            :class="{ active: item.key === 'erase' && eraseMode }"
-            @click="onTool(item.key)"
-          >
-            <van-icon :name="item.icon" size="20" />
-            <span>{{ item.label }}</span>
-          </button>
-        </nav>
-      </div>
+          <div v-else-if="sheetMode === 'layout'" class="action-row">
+            <button type="button" class="tool" @click="onAlign('left')"><span>左</span><span>对齐</span></button>
+            <button type="button" class="tool" @click="onAlign('center')"><span>中</span><span>对齐</span></button>
+            <button type="button" class="tool" @click="onAlign('right')"><span>右</span><span>对齐</span></button>
+          </div>
+
+          <TextSortActions v-else-if="sheetMode === 'sort'" :active="draftListStyle" @pick="onSortPick" />
+
+          <TextSpacingForm
+            v-else-if="sheetMode === 'spacing'"
+            v-model:char-spacing="draftCharSpacing"
+            v-model:line-height-pct="draftLineHeightPct"
+          />
+
+          <LayerActions v-else-if="sheetMode === 'layer'" @action="onLayerAction" />
+          <NudgeActions v-else-if="sheetMode === 'nudge'" @nudge="onNudge" />
+          <FlipActions v-else-if="sheetMode === 'flip'" @flip="onFlip" />
+          <MaterialPicker v-else-if="sheetMode === 'material'" @upload="onMaterialUpload" @pick="onMaterialPick" />
+        </EditorSheet>
+
+        <template v-else-if="cropping">
+          <nav class="tool-bar">
+            <button type="button" class="tool" @click="finishCropKeepEdit">
+              <van-icon name="arrow-left" size="18" />
+              <span>完成</span>
+            </button>
+            <span class="crop-hint">红框=素材 · 蓝框=裁剪（可拖角）</span>
+          </nav>
+        </template>
+
+        <template v-else>
+          <nav v-if="showMainBar" class="tool-bar">
+            <button
+              v-for="item in mainTools"
+              :key="item.key"
+              type="button"
+              class="tool"
+              @click="onMainTool(item.key)"
+            >
+              <van-icon :name="item.icon" size="20" />
+              <span>{{ item.label }}</span>
+            </button>
+          </nav>
+
+          <div v-else-if="showTextList" class="material-panel">
+            <div class="material-head">
+              <strong>编辑文字</strong>
+              <button type="button" class="done" @click="closeListToMain">完成</button>
+            </div>
+            <div class="material-row">
+              <button type="button" class="material-card add" @click="addTextLayer">
+                <van-icon name="font-o" size="22" />
+                <span>添加文字</span>
+              </button>
+              <div v-for="item in textLayers" :key="item.id" class="material-card">
+                <button type="button" class="card-main" @click="onPickTextLayer(item.id)">
+                  {{ item.label }}
+                </button>
+                <button type="button" class="card-del" aria-label="删除" @click.stop="onDeleteLayer(item.id, 'text')">
+                  ×
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div v-else-if="showImageList" class="material-panel">
+            <div class="material-head">
+              <strong>编辑图片</strong>
+              <button type="button" class="done" @click="closeListToMain">完成</button>
+            </div>
+            <div class="material-row">
+              <button type="button" class="material-card add" @click="openAddImageSheet">
+                <van-icon name="plus" size="22" />
+                <span>添加图片</span>
+              </button>
+              <div v-for="item in imageLayers" :key="item.id" class="material-card">
+                <button type="button" class="card-main" @click="onPickImageLayer(item.id)">
+                  <img v-if="item.preview" :src="item.preview" alt="" />
+                  <span v-else>{{ item.label }}</span>
+                </button>
+                <button type="button" class="card-del" aria-label="删除" @click.stop="onDeleteLayer(item.id, 'image')">
+                  ×
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <nav v-else-if="showTextEdit" class="tool-bar">
+            <button type="button" class="tool" @click="backFromEdit">
+              <van-icon name="arrow-left" size="18" />
+              <span>返回</span>
+            </button>
+            <button type="button" class="tool" @click="onCopyActive">
+              <van-icon name="records-o" size="18" />
+              <span>复制</span>
+            </button>
+            <button
+              v-for="item in textTools"
+              :key="item.key"
+              type="button"
+              class="tool"
+              @click="onTextTool(item.key)"
+            >
+              <van-icon :name="item.icon" size="18" />
+              <span>{{ item.label }}</span>
+            </button>
+          </nav>
+
+          <nav v-else-if="showImageEdit" class="tool-bar">
+            <button type="button" class="tool" @click="backFromEdit">
+              <van-icon name="arrow-left" size="18" />
+              <span>返回</span>
+            </button>
+            <button type="button" class="tool" @click="onCopyActive">
+              <van-icon name="records-o" size="18" />
+              <span>复制</span>
+            </button>
+            <button
+              v-for="item in imageTools"
+              :key="item.key"
+              type="button"
+              class="tool"
+              @click="onImageTool(item.key)"
+            >
+              <van-icon :name="item.icon" size="18" />
+              <span>{{ item.label }}</span>
+            </button>
+          </nav>
+        </template>
+      </template>
     </footer>
 
-    <van-popup v-model:show="panelModel" position="bottom" round :style="{ minHeight: '32%' }">
-      <div v-if="panel === 'text'" class="sheet">
-        <h3>文字</h3>
-        <van-field v-model="draftText" rows="2" autosize type="textarea" placeholder="请输入文案" />
-        <div class="row">
-          <span>字号</span>
-          <van-slider v-model="draftFontSize" :min="12" :max="72" />
-          <span>{{ draftFontSize }}</span>
-        </div>
-        <div class="row">
-          <span>颜色</span>
-          <input v-model="draftColor" type="color" />
-        </div>
-        <van-button block type="primary" @click="applyDraftText">应用到画布</van-button>
-      </div>
-      <div v-else-if="panel === 'sticker'" class="sheet">
-        <h3>贴纸 / 素材</h3>
-        <div class="sticker-grid">
-          <button
-            v-for="item in STICKER_CATALOG"
-            :key="item.id"
-            type="button"
-            class="sticker"
-            @click="addSticker(item.src)"
-          >
-            <img :src="item.src" :alt="item.name" />
-            <span>{{ item.name }}</span>
-          </button>
-        </div>
-      </div>
-    </van-popup>
-
-    <input
-      ref="fileInputRef"
-      class="file-input"
-      type="file"
-      accept="image/*"
-      @change="onPickFile"
-    />
+    <input ref="bgInputRef" class="file-input" type="file" accept="image/*" @change="onBgFile" />
+    <input ref="imageInputRef" class="file-input" type="file" accept="image/*" @change="onImageFile" />
   </div>
 </template>
 
@@ -563,15 +1058,60 @@ onBeforeUnmount(() => {
     font-weight: 600;
   }
 
-  .ghost,
-  .save {
+  .ghost {
     border: 0;
     background: transparent;
     font-size: 15px;
   }
 
+  /* 与左侧关闭按钮同宽，保持标题视觉居中 */
+  .header-spacer {
+    width: 24px;
+    height: 1px;
+  }
+}
+
+.top-ops {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  margin: 8px 12px 0;
+  padding: 6px 10px;
+  background: #fff;
+  border: 1px solid #ebedf0;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+
+  .top-ops-left {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .hist-btn {
+    display: inline-flex;
+    gap: 2px;
+    align-items: center;
+    padding: 4px 6px;
+    border: 0;
+    background: transparent;
+    color: #646566;
+    font-size: 13px;
+    white-space: nowrap;
+
+    &:disabled {
+      opacity: 0.35;
+    }
+  }
+
   .save {
+    flex-shrink: 0;
+    padding: 4px 8px;
+    border: 0;
+    background: transparent;
     color: #1989fa;
+    font-size: 15px;
     font-weight: 600;
   }
 }
@@ -580,10 +1120,12 @@ onBeforeUnmount(() => {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  margin: 8px 12px;
+  margin: 0 12px 8px;
   overflow: hidden;
   background: #e8e8e8;
-  border-radius: 8px;
+  border: 1px solid #ebedf0;
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
 }
 
 .fabric-canvas {
@@ -619,30 +1161,7 @@ onBeforeUnmount(() => {
     margin: 0;
     color: #969799;
     font-size: 12px;
-  }
-}
-
-.float-bar {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  z-index: 3;
-  display: flex;
-  gap: 8px;
-  padding: 6px 10px;
-  background: #fff;
-  border-radius: 20px;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
-  transform: translateX(-50%);
-
-  button {
-    border: 0;
-    background: transparent;
-    font-size: 13px;
-  }
-
-  .danger {
-    color: #ee0a24;
+    line-height: 1.5;
   }
 }
 
@@ -653,12 +1172,11 @@ onBeforeUnmount(() => {
   padding-bottom: var(--poster-safe-bottom);
 }
 
-.history-row,
 .erase-row {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
-  padding: 8px 10px 4px;
+  padding: 8px 10px 10px;
 
   button {
     display: inline-flex;
@@ -675,15 +1193,13 @@ onBeforeUnmount(() => {
   }
 
   .ai-btn {
-    padding: 5px 10px;
+    flex-shrink: 0;
+    padding: 5px 8px;
     border-radius: 14px;
     background: #e8f3ff;
     color: #1989fa;
     font-weight: 600;
-  }
-
-  .spacer {
-    flex: 1;
+    white-space: nowrap;
   }
 }
 
@@ -725,11 +1241,6 @@ onBeforeUnmount(() => {
   }
 }
 
-.tool-bar-wrap {
-  width: 100%;
-  overflow: hidden;
-}
-
 .tool-bar {
   display: flex;
   gap: 2px;
@@ -757,53 +1268,153 @@ onBeforeUnmount(() => {
     font-size: 11px;
 
     &.active {
-      color: #ee0a24;
+      color: #1989fa;
       font-weight: 600;
     }
   }
-}
 
-.sheet {
-  padding: 16px;
-
-  h3 {
-    margin: 0 0 12px;
-    font-size: 16px;
-  }
-
-  .row {
+  .crop-hint {
     display: flex;
-    gap: 12px;
+    flex: 1;
     align-items: center;
-    margin: 12px 0;
+    padding: 0 8px;
+    color: #969799;
+    font-size: 12px;
+    white-space: nowrap;
   }
 }
 
-.sticker-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+.material-panel {
+  padding: 8px 12px 12px;
+  background: #fff;
+  color: #323233;
 
-  .sticker {
+  .material-head {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
     align-items: center;
-    padding: 8px;
+    justify-content: space-between;
+    margin-bottom: 10px;
+
+    .done {
+      border: 0;
+      background: transparent;
+      color: #1989fa;
+      font-size: 14px;
+      font-weight: 600;
+    }
+  }
+
+  .material-row {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .material-card {
+    position: relative;
+    flex: 0 0 auto;
+    width: 72px;
+    height: 72px;
     border: 1px solid #ebedf0;
     border-radius: 8px;
-    background: #fff;
+    background: #f7f8fa;
+    color: #323233;
 
-    img {
+    &.add {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+    }
+
+    .card-main {
       width: 100%;
-      height: 36px;
-      object-fit: contain;
+      height: 100%;
+      padding: 6px;
+      overflow: hidden;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: #323233;
+      font-size: 12px;
+      line-height: 1.3;
+      text-align: left;
+
+      img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
     }
 
-    span {
+    .card-del {
+      position: absolute;
+      right: 2px;
+      bottom: 2px;
+      width: 18px;
+      height: 18px;
+      border: 0;
+      border-radius: 50%;
+      background: rgb(0 0 0 / 45%);
+      color: #fff;
       font-size: 12px;
-      color: #646566;
+      line-height: 18px;
     }
+  }
+}
+
+.sheet-block,
+.action-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.action-row {
+  flex-direction: row;
+  overflow-x: auto;
+}
+
+.tool {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  min-width: 56px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: #323233;
+  font-size: 11px;
+
+  &.active {
+    color: #1989fa;
+    font-weight: 600;
+  }
+
+  .u {
+    text-decoration: underline;
+  }
+
+  .s {
+    text-decoration: line-through;
+  }
+}
+
+.slider-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 0 6px;
+  font-size: 12px;
+  color: #646566;
+
+  .van-slider {
+    flex: 1;
   }
 }
 

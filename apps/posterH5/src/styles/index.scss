@@ -32,17 +32,40 @@ body.poster-lock-scroll {
   height: 100%;
 }
 
-/* 防止 Toast 文案被画布/主题盖住或渲染成空白块 */
-.van-toast {
+/**
+ * Toast 可见性修复：
+ * 1) van-popup 默认白底会盖住 toast 黑底 → 白字全看不见（表现为「空提示块」）
+ * 2) px→vw 在 PC 宽屏把 14px 撑到 70px+，进一步糟蹋排版
+ * 使用 rem，并拉高选择器压过 .van-popup 背景
+ */
+.van-popup.van-toast {
   z-index: 4000 !important;
-  max-width: 80vw;
-  padding: 10px 14px;
+  box-sizing: border-box;
+  width: fit-content !important;
+  max-width: min(80vw, 20rem) !important;
+  min-width: 6rem;
+  min-height: 0 !important;
+  padding: 0.5rem 0.75rem !important;
+  color: #fff !important;
+  font-size: 0.875rem !important;
+  line-height: 1.4 !important;
+  background: rgb(0 0 0 / 75%) !important;
+  border-radius: 0.5rem !important;
 }
 
-.van-toast__text {
-  color: #fff;
-  font-size: 14px;
-  line-height: 1.4;
+.van-popup.van-toast .van-toast__text {
+  margin-top: 0.25rem;
+  color: #fff !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
   word-break: break-word;
   white-space: pre-wrap;
+}
+
+/* loading 方形提示也保持深色底，避免只剩白块 */
+.van-popup.van-toast.van-toast--loading {
+  width: auto !important;
+  min-width: 5.5rem;
+  min-height: 5.5rem;
+  padding: 0.75rem !important;
 }

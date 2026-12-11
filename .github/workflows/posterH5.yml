@@ -1,0 +1,54 @@
+# workflow 工作流的名字，自定义
+name: deploy posterH5
+
+# 配置触发条件
+on:
+  push: # 监听到 posterH5 分支的 push 动作
+    branches:
+      - posterH5
+
+# 工作流的任务集配置
+jobs:
+  # 定义一个 job，id 为 deploy
+  deploy:
+    # 指定任务执行的运行器。
+    runs-on: ubuntu-latest
+
+    # 定义 job 的具体步骤
+    steps:
+      # 官方 action
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # 不写 version：由根 package.json 的 packageManager决定，避免与 Action 硬编码冲突
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Install Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22.22.2"
+          cache: "pnpm"
+
+      # --filter @apps/posterH5...：只装 posterH5 及其依赖
+      - name: Install And build
+        run: |
+          pnpm install --filter @apps/posterH5...
+          pnpm --filter @apps/posterH5 run build
+
+      # 拷贝文件到服务器指定目录
+      - name: Deploy to server
+        uses: easingthemes/ssh-deploy@main
+        env:
+          # 私钥
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          # SCP参数；排除宝塔 .user.ini，避免 --delete 因无权 unlink 导致 rsync 23
+          ARGS: "-avzr --delete --exclude=.user.ini"
+          # 源目录
+          SOURCE: "apps/posterH5/dist/"
+          # 服务器ip
+          REMOTE_HOST: ${{ secrets.SERVER_HOST }}
+          # 用户
+          REMOTE_USER: ${{ secrets.SERVER_USER }}
+          # 目标地址
+          TARGET: "/www/wwwroot/ll_posterH5"

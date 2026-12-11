@@ -817,11 +817,9 @@ onBeforeUnmount(() => {
       <div class="top-ops-left">
         <button type="button" class="hist-btn" :disabled="!canUndo" @click="onUndo">
           <van-icon name="revoke" />
-          <span>撤销</span>
         </button>
         <button type="button" class="hist-btn" :disabled="!canRedo" @click="onRedo">
-          <van-icon name="replay" />
-          <span>反向撤销</span>
+          <van-icon name="revoke" />
         </button>
       </div>
       <button type="button" class="save" @click="onSave">保存</button>
@@ -1076,12 +1074,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
-  margin: 8px 12px 0;
-  padding: 6px 10px;
-  background: #fff;
-  border: 1px solid #ebedf0;
-  border-bottom: 0;
-  border-radius: 8px 8px 0 0;
+  padding: 8px 12px;
 
   .top-ops-left {
     display: flex;
@@ -1102,6 +1095,10 @@ onBeforeUnmount(() => {
 
     &:disabled {
       opacity: 0.35;
+    }
+
+    &:last-of-type {
+      transform: scaleX(-1);
     }
   }
 

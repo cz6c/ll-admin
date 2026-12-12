@@ -1,11 +1,11 @@
 /**
  * 海报 H5 登录态
- * 职责：token 读写、登录/注册/微信登录、退出
+ * 职责：token 读写、账号登录/注册、退出
  * 适用：路由守卫与页面调用
  */
 import { defineStore } from "pinia"
 import { ref } from "vue"
-import { loginByPassword, registerAccount, wxLogin as wxLoginApi } from "@/api/auth"
+import { loginByPassword, registerAccount } from "@/api/auth"
 import { clearAuthToken, readAuthToken, writeAuthToken } from "@/utils/authToken"
 
 export const useAuthStore = defineStore("auth", () => {
@@ -43,12 +43,6 @@ export const useAuthStore = defineStore("auth", () => {
     await registerAccount({ userName, password })
   }
 
-  /** 微信登录：H5 用 oauth code + clientType=h5 */
-  async function loginByWechat(code: string, clientType: "mp" | "h5" = "h5") {
-    const data = await wxLoginApi({ code, clientType })
-    setToken(data.token)
-  }
-
   function logout() {
     clearToken()
     clearAuthToken()
@@ -61,7 +55,6 @@ export const useAuthStore = defineStore("auth", () => {
     isLoggedIn,
     login,
     register,
-    loginByWechat,
     logout
   }
 })

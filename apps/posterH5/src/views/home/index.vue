@@ -22,14 +22,6 @@ function toast(message: string) {
   showToast({ message, duration: 2200 })
 }
 
-function formatTime(raw: string | Date | undefined) {
-  if (!raw) return ""
-  const d = typeof raw === "string" ? new Date(raw) : raw
-  if (Number.isNaN(d.getTime())) return String(raw)
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 async function loadList() {
   loading.value = true
   try {

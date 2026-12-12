@@ -21,7 +21,8 @@ const password = ref("123456");
 const captchaEnabled = ref(false);
 /** 服务端返回的 SVG 字符串（非 base64 图片） */
 const captchaImg = ref("");
-const captchaUuid = ref(crypto.randomUUID());
+/** 与服务端 Redis key 对齐；显式 string，避免 randomUUID 模板字面量与接口 uuid 赋值冲突 */
+const captchaUuid = ref<string>(crypto.randomUUID());
 const captchaCode = ref("");
 const submitting = ref(false);
 

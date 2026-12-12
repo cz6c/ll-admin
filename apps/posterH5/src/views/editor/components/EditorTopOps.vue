@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 顶栏操作：回列表 / 撤销重做 / 擦除 / 导出 / 保存设计
+ * 顶栏操作：撤销重做 / 擦除 / 导出 / 保存设计
+ * @note 不提供页面返回；后退用浏览器自带（见 vue-poster-h5 导航约定）
  */
 defineProps<{
   canUndo: boolean
@@ -9,7 +10,6 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
-  home: []
   undo: []
   redo: []
   erase: []
@@ -21,9 +21,6 @@ const emit = defineEmits<{
 <template>
   <div class="top-ops">
     <div class="top-ops-left">
-      <button type="button" class="hist-btn" aria-label="返回列表" @click="emit('home')">
-        <i class="i-carbon-arrow-left text-18px" />
-      </button>
       <button type="button" class="hist-btn" :disabled="!canUndo" @click="emit('undo')">
         <i class="i-carbon-undo text-18px" />
       </button>
@@ -53,7 +50,8 @@ const emit = defineEmits<{
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: 4px 12px;
+  background-color: #fff;
 
   .top-ops-left {
     display: flex;

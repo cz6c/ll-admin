@@ -729,10 +729,6 @@ async function onSaveDesign() {
   }
 }
 
-function goHome() {
-  router.push({ name: "home" })
-}
-
 async function loadDesignIfNeeded() {
   const raw = route.query.id
   const id = Number(Array.isArray(raw) ? raw[0] : raw)
@@ -822,7 +818,6 @@ onBeforeUnmount(() => {
       :can-undo="canUndo"
       :can-redo="canRedo"
       :erase-mode="eraseMode"
-      @home="goHome"
       @undo="onUndo"
       @redo="onRedo"
       @erase="enterEraseMode"

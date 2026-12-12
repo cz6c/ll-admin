@@ -9,6 +9,15 @@
   box-sizing: border-box;
 }
 
+/**
+ * 消除 img 默认 inline 基线空隙（封面/缩略图底部常见白边）
+ * carbon 图标走 Uno 的 i-*，不受影响
+ */
+img {
+  display: block;
+  max-width: 100%;
+}
+
 html,
 body,
 #app {

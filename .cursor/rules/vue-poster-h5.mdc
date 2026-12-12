@@ -20,10 +20,17 @@ alwaysApply: false
 - 动态绑定的图标 class 必须写入 `uno.config.ts` 的 `safelist`。
 - 语义色优先跟 Vant CSS 变量（如 `var(--van-primary-color)` / Uno `text-primary`），避免随意 hex 散落。
 
+## 导航与页面壳
+
+- **禁止**自绘页面级返回 / 关闭 / 顶栏返回（含 `van-nav-bar` 左箭头、自定义 ←、`router.back` 入口按钮）。
+- 页面跳转后退交给**浏览器 / 微信内置浏览器**自带导航；应用内只做业务跳转（如列表进详情、`router.push`）。
+- **允许**：编辑器内工具态退出（如裁剪栏「完成」、sheet 关闭、底栏回主栏）——这是功能态，不是页面路由返回。
+- **禁止**再加整页标题栏仅用于展示标题 + 返回；标题用 `document.title` / 路由 `meta.title` 即可。
+
 ## 目录
 
 - `src/views/editor/index.vue` — 编排入口（业务/画布），勿堆大块 UI
-- `src/views/editor/components/` — 按域：`EditorHeader` / `EditorTopOps` / `EditorStage` / `EditorFooter`
+- `src/views/editor/components/` — 按域：`EditorTopOps` / `EditorStage` / `EditorFooter`
   - `bars/` — 底栏层（主栏、列表、对象栏、擦除、裁剪）
   - `sheets/` — 弹层（背景、文字样式等）
   - `shared/` — 可复用面板（色板、图层、微调…）

@@ -21,11 +21,14 @@
     "vue-router": "^4.5.1"
   },
   "devDependencies": {
+    "@iconify-json/carbon": "^1.2.23",
     "@types/fabric": "^5.3.10",
+    "@unocss/preset-wind3": "^66.14.0",
     "@vitejs/plugin-vue": "^5.2.4",
     "postcss-px-to-viewport-8-plugin": "^1.2.5",
     "sass": "^1.89.2",
     "typescript": "~5.8.3",
+    "unocss": "^66.14.0",
     "unplugin-vue-components": "^28.8.0",
     "vite": "^6.3.5",
     "vue-tsc": "^2.2.10"

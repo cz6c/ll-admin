@@ -8,17 +8,17 @@ const emit = defineEmits<{
 }>()
 
 const items = [
-  { key: "front" as const, label: "置顶层", icon: "back-top" },
-  { key: "forward" as const, label: "向上一层", icon: "arrow-up" },
-  { key: "backward" as const, label: "向下一层", icon: "arrow-down" },
-  { key: "back" as const, label: "置底层", icon: "down" }
+  { key: "front" as const, label: "置顶层", icon: "i-carbon-chevron-up" },
+  { key: "forward" as const, label: "向上一层", icon: "i-carbon-arrow-up" },
+  { key: "backward" as const, label: "向下一层", icon: "i-carbon-arrow-down" },
+  { key: "back" as const, label: "置底层", icon: "i-carbon-chevron-down" }
 ]
 </script>
 
 <template>
   <div class="action-grid">
     <button v-for="item in items" :key="item.key" type="button" class="action" @click="emit('action', item.key)">
-      <van-icon :name="item.icon" size="22" />
+      <i :class="[item.icon, 'text-22px']" />
       <span>{{ item.label }}</span>
     </button>
   </div>

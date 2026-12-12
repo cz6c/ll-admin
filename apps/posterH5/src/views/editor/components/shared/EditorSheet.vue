@@ -20,10 +20,10 @@ const emit = defineEmits<{
     </div>
     <div class="sheet-foot">
       <button type="button" class="foot-btn" aria-label="关闭" @click="emit('close')">
-        <van-icon name="cross" size="20" />
+        <i class="i-carbon-close text-20px" />
       </button>
       <button type="button" class="foot-btn" aria-label="确认" @click="emit('confirm')">
-        <van-icon name="success" size="20" />
+        <i class="i-carbon-checkmark text-20px" />
       </button>
     </div>
   </div>

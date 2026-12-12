@@ -14,7 +14,7 @@ const emit = defineEmits<{
 <template>
   <div class="material-picker">
     <button type="button" class="card add" @click="emit('upload')">
-      <van-icon name="plus" size="22" />
+      <i class="i-carbon-add text-22px" />
       <span>本地上传</span>
     </button>
     <button

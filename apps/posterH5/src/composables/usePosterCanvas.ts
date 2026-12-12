@@ -43,6 +43,11 @@ export interface PosterCanvasApi {
   getSourceFile: () => Blob | null
   getBackgroundFit: () => BackgroundFit | null
   replaceBackgroundKeepingOverlays: (backgroundUrl: string) => Promise<void>
+  /**
+   * 整画布纯色/透明背景：清掉底图，保留文字与贴纸
+   * @param color 色值；null/空串表示透明
+   */
+  setArtboardBackground: (color: string | null) => void
   setInteractionEnabled: (enabled: boolean) => void
   addText: (text?: string) => void
   addSticker: (src: string) => Promise<void>
@@ -452,7 +457,9 @@ export function createPosterCanvas(): PosterCanvasApi {
     },
 
     hasContent() {
-      return Boolean(canvas?.backgroundImage) || (canvas?.getObjects().length ?? 0) > 0
+      const fill = canvas?.backgroundColor
+      const hasFill = typeof fill === "string" && fill.length > 0
+      return Boolean(canvas?.backgroundImage) || hasFill || (canvas?.getObjects().length ?? 0) > 0
     },
 
     getSourceFile() {
@@ -476,6 +483,17 @@ export function createPosterCanvas(): PosterCanvasApi {
         const res = await fetch(backgroundUrl)
         sourceFile = await res.blob()
       }
+      pushHistory()
+    },
+
+    setArtboardBackground(color) {
+      if (!canvas) return
+      const next = color && color.trim() ? color.trim() : ""
+      // 纯色/透明占满画布：去掉图片底，文字贴纸保留
+      canvas.backgroundImage = undefined
+      canvas.backgroundColor = next
+      canvas.requestRenderAll()
+      sourceFile = null
       pushHistory()
     },
 

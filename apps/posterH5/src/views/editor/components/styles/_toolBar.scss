@@ -1,0 +1,42 @@
+.tool-bar {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 8px 10px;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+
+  .tool {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    gap: 2px;
+    align-items: center;
+    justify-content: center;
+    min-width: 64px;
+    padding: 6px 8px;
+    border: 0;
+    background: transparent;
+    color: #323233;
+    font-size: 11px;
+
+    &.active {
+      color: #1989fa;
+      font-weight: 600;
+    }
+  }
+
+  .crop-hint {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    padding: 0 8px;
+    color: #969799;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+}

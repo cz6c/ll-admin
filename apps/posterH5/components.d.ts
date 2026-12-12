@@ -8,16 +8,17 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    BackgroundPicker: typeof import('./src/components/BackgroundPicker.vue')['default']
     CropOverlay: typeof import('./src/components/CropOverlay.vue')['default']
     EditorSheet: typeof import('./src/components/EditorSheet.vue')['default']
     FlipActions: typeof import('./src/components/FlipActions.vue')['default']
+    InlineColorPicker: typeof import('./src/components/InlineColorPicker.vue')['default']
     LayerActions: typeof import('./src/components/LayerActions.vue')['default']
     MaterialPicker: typeof import('./src/components/MaterialPicker.vue')['default']
     NudgeActions: typeof import('./src/components/NudgeActions.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     TextSortActions: typeof import('./src/components/TextSortActions.vue')['default']
-    TextSpacingForm: typeof import('./src/components/TextSpacingForm.vue')['default']
     VanButton: typeof import('vant/es')['Button']
     VanField: typeof import('vant/es')['Field']
     VanIcon: typeof import('vant/es')['Icon']

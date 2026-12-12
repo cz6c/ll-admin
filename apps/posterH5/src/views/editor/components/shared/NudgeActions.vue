@@ -11,10 +11,10 @@ const emit = defineEmits<{
 const STEP = 2
 
 const items = [
-  { key: "left", label: "左移", icon: "arrow-left", dx: -STEP, dy: 0 },
-  { key: "up", label: "上移", icon: "arrow-up", dx: 0, dy: -STEP },
-  { key: "down", label: "下移", icon: "arrow-down", dx: 0, dy: STEP },
-  { key: "right", label: "右移", icon: "arrow-right", dx: STEP, dy: 0 }
+  { key: "left", label: "左移", icon: "i-carbon-arrow-left", dx: -STEP, dy: 0 },
+  { key: "up", label: "上移", icon: "i-carbon-arrow-up", dx: 0, dy: -STEP },
+  { key: "down", label: "下移", icon: "i-carbon-arrow-down", dx: 0, dy: STEP },
+  { key: "right", label: "右移", icon: "i-carbon-arrow-right", dx: STEP, dy: 0 }
 ]
 </script>
 
@@ -27,7 +27,7 @@ const items = [
       class="action"
       @click="emit('nudge', item.dx, item.dy)"
     >
-      <van-icon :name="item.icon" size="22" />
+      <i :class="[item.icon, 'text-22px']" />
       <span>{{ item.label }}</span>
     </button>
   </div>

@@ -43,7 +43,7 @@ export class MainController {
     return this.mainService.refreshToken(data.refreshToken, clientInfo);
   }
 
-  @ApiOperation({ summary: "微信小程序登录" })
+  @ApiOperation({ summary: "微信登录（小程序 / H5 网页授权）" })
   @ApiBody({ type: WxLoginDto })
   @ApiResult(WxLoginVo)
   @Post(["/wxLogin", "/auth/wxLogin"])
@@ -56,7 +56,7 @@ export class MainController {
       browser: browser,
       os: os
     };
-    return this.mainService.wxLogin(dto.code, clientInfo, dto.source);
+    return this.mainService.wxLogin(dto.code, clientInfo, dto.source, dto.clientType);
   }
 
   @ApiOperation({ summary: "用户注册" })

@@ -37,10 +37,19 @@ export class TokenVo {
 }
 
 export class WxLoginDto {
-  @ApiProperty({ required: true, description: "wx.login 返回的临时 code" })
+  @ApiProperty({ required: true, description: "wx.login / 网页授权返回的临时 code" })
   @IsString()
   @Length(1, 128)
   code: string;
+
+  /**
+   * 客户端类型：mp=小程序 jscode2session；h5=公众号网页 oauth
+   * @note 未传时按 mp 处理，兼容既有小程序
+   */
+  @ApiProperty({ required: false, description: "mp | h5", enum: ["mp", "h5"] })
+  @IsOptional()
+  @IsString()
+  clientType?: "mp" | "h5";
 
   /** 拉新渠道 from；仅新用户创建或 source 为空时落库 */
   @ApiProperty({ required: false, description: "拉新渠道来源（与小程序 from 一致）" })

@@ -5,9 +5,11 @@
  * 底栏栈：主栏 ← 素材列表 ← 选中操作栏 ← 功能弹层
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { showConfirmDialog, showLoadingToast, showToast } from "vant"
+import { useRoute, useRouter } from "vue-router"
+import { showConfirmDialog, showLoadingToast, showToast, closeToast } from "vant"
 import type { fabric } from "fabric"
 import { extractPosterText } from "@/api/posterEdit"
+import { getPosterDesign, upsertPosterDesign } from "@/api/posterDesign"
 import {
   createPosterCanvas,
   type CropFrame,
@@ -19,7 +21,6 @@ import { inpaintTextBoxes, inpaintWithHostBrushMask } from "@/utils/miganInpaint
 import { mapExtractErrorMessage } from "@/utils/ocrErrorMessage"
 import type { SheetMode } from "./editorTypes"
 import { useEditorFooter } from "./composables/useEditorFooter"
-import EditorHeader from "./components/EditorHeader.vue"
 import EditorTopOps from "./components/EditorTopOps.vue"
 import EditorStage from "./components/EditorStage.vue"
 import EditorFooter from "./components/EditorFooter.vue"
@@ -27,10 +28,16 @@ import type { BgPickValue } from "./components/shared/BackgroundPicker.vue"
 
 defineOptions({ name: "PosterEditor" })
 
+const route = useRoute()
+const router = useRouter()
+
 const stageComp = ref<InstanceType<typeof EditorStage> | null>(null)
 const footerComp = ref<InstanceType<typeof EditorFooter> | null>(null)
 const bgInputRef = ref<HTMLInputElement | null>(null)
 const imageInputRef = ref<HTMLInputElement | null>(null)
+/** 当前设计稿 ID；新建保存后回填并替换 query */
+const designId = ref<number | null>(null)
+const designTitle = ref("未命名设计")
 
 const artboardBg = ref<BgPickValue | null>(null)
 const footerHeight = ref(0)
@@ -81,14 +88,6 @@ const {
 } = useEditorFooter()
 
 const cropping = computed(() => footerMode.value === "crop" || Boolean(cropFrame.value))
-
-const headerTitle = computed(() => {
-  if (eraseMode.value) return "画笔擦除"
-  if (cropping.value) return "裁剪图片"
-  if (showTextList.value) return "编辑文字"
-  if (showImageList.value) return "编辑图片"
-  return "海报轻改"
-})
 
 const boardLift = computed(() => Math.max(0, footerHeight.value - baselineFooterHeight.value))
 const stageStyle = computed(() => ({
@@ -682,7 +681,7 @@ function onMaterialUpload() {
   openImagePicker(imagePickMode.value)
 }
 
-function onSave() {
+function onExport() {
   if (!poster.hasContent()) {
     toast("请先选择图片")
     return
@@ -695,6 +694,65 @@ function onSave() {
   a.download = `poster-${Date.now()}.png`
   a.click()
   toast("已导出，微信内可长按图片保存")
+}
+
+async function onSaveDesign() {
+  if (!poster.hasContent()) {
+    toast("请先添加内容再保存")
+    return
+  }
+  endCropIfNeeded()
+  exitEraseMode()
+  const canvasJson = poster.getCanvasJson()
+  if (!canvasJson || canvasJson === "{}") {
+    toast("画布为空")
+    return
+  }
+  showLoadingToast({ message: "保存中…", forbidClick: true, duration: 0 })
+  try {
+    const saved = await upsertPosterDesign({
+      designId: designId.value ?? undefined,
+      title: designTitle.value || "未命名设计",
+      canvasJson,
+      coverData: poster.exportCoverDataUrl() || undefined
+    })
+    designId.value = saved.designId
+    designTitle.value = saved.title
+    if (String(route.query.id || "") !== String(saved.designId)) {
+      await router.replace({ name: "editor", query: { id: String(saved.designId) } })
+    }
+    closeToast()
+    toast("设计已保存")
+  } catch (e) {
+    closeToast()
+    toast(e instanceof Error ? e.message : "保存失败")
+  }
+}
+
+function goHome() {
+  router.push({ name: "home" })
+}
+
+async function loadDesignIfNeeded() {
+  const raw = route.query.id
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
+  if (!Number.isInteger(id) || id <= 0) {
+    designId.value = null
+    return
+  }
+  showLoadingToast({ message: "加载设计…", forbidClick: true, duration: 0 })
+  try {
+    const detail = await getPosterDesign(id)
+    designId.value = detail.designId
+    designTitle.value = detail.title || "未命名设计"
+    await poster.loadCanvasJson(detail.canvasJson)
+    refreshFlags()
+    closeToast()
+  } catch (e) {
+    closeToast()
+    toast(e instanceof Error ? e.message : "加载失败")
+    designId.value = null
+  }
 }
 
 function onUndo() {
@@ -716,11 +774,6 @@ function onRedo() {
   poster.redo()
   refreshFlags()
   onSelectionChange()
-}
-
-function onHeaderClose() {
-  closeListToMain()
-  exitEraseMode()
 }
 
 watch(eraseMode, enabled => {
@@ -751,6 +804,7 @@ onMounted(async () => {
     materialFrame.value = session?.materialFrame ?? null
   })
   window.addEventListener("resize", measureAndMount)
+  await loadDesignIfNeeded()
 })
 
 onBeforeUnmount(() => {
@@ -764,15 +818,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="editor-page">
-    <EditorHeader :title="headerTitle" @close="onHeaderClose" />
     <EditorTopOps
       :can-undo="canUndo"
       :can-redo="canRedo"
       :erase-mode="eraseMode"
+      @home="goHome"
       @undo="onUndo"
       @redo="onRedo"
       @erase="enterEraseMode"
-      @save="onSave"
+      @export="onExport"
+      @save-design="onSaveDesign"
     />
     <EditorStage
       ref="stageComp"

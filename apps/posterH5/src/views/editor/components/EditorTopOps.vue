@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 标题下操作栏：撤销 / 重做 / 擦除 / 保存
+ * 顶栏操作：回列表 / 撤销重做 / 擦除 / 导出 / 保存设计
  */
 defineProps<{
   canUndo: boolean
@@ -9,16 +9,21 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
+  home: []
   undo: []
   redo: []
   erase: []
-  save: []
+  export: []
+  saveDesign: []
 }>()
 </script>
 
 <template>
   <div class="top-ops">
     <div class="top-ops-left">
+      <button type="button" class="hist-btn" aria-label="返回列表" @click="emit('home')">
+        <i class="i-carbon-arrow-left text-18px" />
+      </button>
       <button type="button" class="hist-btn" :disabled="!canUndo" @click="emit('undo')">
         <i class="i-carbon-undo text-18px" />
       </button>
@@ -36,7 +41,8 @@ const emit = defineEmits<{
       >
         <i class="i-carbon-paint-brush text-18px" />
       </button>
-      <button type="button" class="save" @click="emit('save')">保存</button>
+      <button type="button" class="link" @click="emit('export')">导出</button>
+      <button type="button" class="save" @click="emit('saveDesign')">保存设计</button>
     </div>
   </div>
 </template>
@@ -93,14 +99,22 @@ const emit = defineEmits<{
     }
   }
 
+  .link,
   .save {
     flex-shrink: 0;
     padding: 4px 8px;
     border: 0;
     background: transparent;
-    color: #1989fa;
     font-size: 14px;
     line-height: 1;
+  }
+
+  .link {
+    color: #646566;
+  }
+
+  .save {
+    color: #1989fa;
   }
 }
 </style>

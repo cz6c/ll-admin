@@ -80,6 +80,39 @@ export class WechatService {
   }
 
   /**
+   * H5 公众号网页授权：用 oauth code 换 openid
+   * @note 需配置具备网页授权能力的 appId/appSecret（与小程序凭证可能不同）
+   */
+  async oauthCode2Openid(code: string): Promise<{ openid: string }> {
+    const { appId, appSecret } = this.getWechatAppConfig();
+    if (!code) {
+      throw new Error("wechat_code_missing");
+    }
+    const response = await this.httpService.axiosRef.get<Code2SessionResponse>(
+      "https://api.weixin.qq.com/sns/oauth2/access_token",
+      {
+        params: {
+          appid: appId,
+          secret: appSecret,
+          code,
+          grant_type: "authorization_code"
+        }
+      }
+    );
+    const data = response.data || {};
+    if (data.errcode) {
+      if (data.errcode === 40029 || data.errcode === 40163) {
+        throw new Error("wechat_code_invalid");
+      }
+      throw new Error(`wechat_oauth_${data.errcode}`);
+    }
+    if (!data.openid) {
+      throw new Error("wechat_openid_missing");
+    }
+    return { openid: data.openid };
+  }
+
+  /**
    * 发送小程序一次性订阅消息。
    * access_token 过期时自动强制刷新并重试一次；网络错误以 errcode=-1 返回，不抛给调用方。
    */

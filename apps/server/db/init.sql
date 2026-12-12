@@ -5245,6 +5245,34 @@ CREATE TABLE
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `poster_design`
+--
+DROP TABLE IF EXISTS `poster_design`;
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+
+/*!50503 SET character_set_client = utf8mb4 */;
+
+CREATE TABLE
+  `poster_design` (
+    `status` enum ('0', '1') COLLATE utf8mb4_general_ci NOT NULL DEFAULT '0' COMMENT '状态',
+    `del_flag` enum ('0', '1') COLLATE utf8mb4_general_ci NOT NULL DEFAULT '0' COMMENT '删除标志',
+    `create_by` int DEFAULT NULL COMMENT '创建者',
+    `create_time` datetime (6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
+    `update_by` int DEFAULT NULL COMMENT '更新者',
+    `update_time` datetime (6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
+    `design_id` int NOT NULL AUTO_INCREMENT COMMENT '设计稿ID',
+    `user_id` int NOT NULL COMMENT '用户ID',
+    `title` varchar(100) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '未命名设计' COMMENT '设计标题',
+    `canvas_json` longtext COLLATE utf8mb4_general_ci NOT NULL COMMENT '画布 Fabric JSON',
+    `cover_data` mediumtext COLLATE utf8mb4_general_ci COMMENT '封面缩略图 data URL',
+    PRIMARY KEY (`design_id`),
+    KEY `idx_poster_design_user_list` (`user_id`, `del_flag`)
+  ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '海报设计稿表';
+
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `sys_user_post`
 --
 DROP TABLE IF EXISTS `sys_user_post`;

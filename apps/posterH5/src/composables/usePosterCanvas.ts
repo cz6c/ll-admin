@@ -92,6 +92,12 @@ export interface PosterCanvasApi {
   redo: () => void
   exportPngDataUrl: (multiplier?: number) => string
   exportPngBlob: (multiplier?: number) => Promise<Blob>
+  /** 当前画布 Fabric JSON（含 posterRole / posterId） */
+  getCanvasJson: () => string
+  /** 从设计稿 JSON 恢复画布并重置历史 */
+  loadCanvasJson: (json: string) => Promise<void>
+  /** 列表封面：低倍率 JPEG data URL */
+  exportCoverDataUrl: () => string
   applyExtractFullReplace: (
     backgroundUrl: string,
     texts: ExtractedTextLayer[],
@@ -899,6 +905,43 @@ export function createPosterCanvas(): PosterCanvasApi {
       const dataUrl = api.exportPngDataUrl(multiplier)
       const res = await fetch(dataUrl)
       return res.blob()
+    },
+
+    getCanvasJson() {
+      return canvasJson()
+    },
+
+    loadCanvasJson(json: string) {
+      return new Promise<void>(resolve => {
+        if (!canvas) {
+          resolve()
+          return
+        }
+        applyingHistory = true
+        canvas.loadFromJSON(json, () => {
+          canvas?.getObjects().forEach(restorePosterSelectionStyle)
+          canvas?.renderAll()
+          applyingHistory = false
+          history = [json]
+          historyIndex = 0
+          emitSelection()
+          emitHistory()
+          resolve()
+        })
+      })
+    },
+
+    /**
+     * 列表封面：JPEG + 低倍率，控制入库体积
+     */
+    exportCoverDataUrl() {
+      if (!canvas) return ""
+      return canvas.toDataURL({
+        format: "jpeg",
+        quality: 0.72,
+        multiplier: 0.35,
+        enableRetinaScaling: false
+      })
     },
 
     async applyExtractFullReplace(backgroundUrl, texts, naturalWidth, naturalHeight, nextSourceFile) {

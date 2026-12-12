@@ -6,6 +6,8 @@ interface ImportMetaEnv {
   readonly VITE_PROXY_TARGET?: string
   /** 覆盖默认 public/models/migan-pipeline-v2.onnx */
   readonly VITE_MIGAN_MODEL_URL?: string
+  /** 微信 H5 网页授权公众号 appId */
+  readonly VITE_WECHAT_APP_ID?: string
 }
 
 interface ImportMeta {

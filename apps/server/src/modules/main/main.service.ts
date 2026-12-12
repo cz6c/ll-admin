@@ -62,9 +62,13 @@ export class MainService {
     return await this.userService.refreshToken(refreshToken, clientInfo);
   }
 
-  async wxLogin(code: string, clientInfo: ClientInfoDto, source?: string) {
+  async wxLogin(code: string, clientInfo: ClientInfoDto, source?: string, clientType?: "mp" | "h5") {
     try {
-      const { openid } = await this.wechatService.code2Session(code);
+      // H5 走公众号网页 oauth；小程序走 jscode2session（默认）
+      const { openid } =
+        clientType === "h5"
+          ? await this.wechatService.oauthCode2Openid(code)
+          : await this.wechatService.code2Session(code);
       return await this.userService.loginByWechatOpenid(openid, clientInfo, source);
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : "wechat_login_failed";

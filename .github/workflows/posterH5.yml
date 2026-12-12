@@ -31,10 +31,15 @@ jobs:
           cache: "pnpm"
 
       # --filter @apps/posterH5...：只装 posterH5 及其依赖
+      # onnx 被 gitignore，build 前必须拉取，否则生产请求 models/*.onnx 会落到 index.html
       - name: Install And build
         run: |
           pnpm install --filter @apps/posterH5...
+          pnpm --filter @apps/posterH5 fetch:migan
           pnpm --filter @apps/posterH5 run build
+        env:
+          # GitHub runner 走官方 HF；国内失败时可在仓库 Secrets 覆盖 MIGAN_MODEL_URL
+          MIGAN_MODEL_URL: ${{ secrets.MIGAN_MODEL_URL }}
 
       # 拷贝文件到服务器指定目录
       - name: Deploy to server

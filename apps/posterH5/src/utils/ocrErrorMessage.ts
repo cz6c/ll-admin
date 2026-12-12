@@ -6,7 +6,13 @@ export function mapExtractErrorMessage(raw: unknown): string {
   if (!text) return "提取失败，请稍后重试"
 
   if (/migan_model_missing/i.test(text)) {
-    return "缺少擦除模型：请运行 pnpm --filter @apps/posterH5 fetch:migan 后再试"
+    return "缺少擦除模型：请重新部署含 models 的构建，或配置 VITE_MIGAN_MODEL_URL"
+  }
+  if (/migan_model_html_fallback|migan_model_too_small/i.test(text)) {
+    return "擦除模型未正确部署（下载到了网页而非 ONNX），请联系管理员重新发布"
+  }
+  if (/protobuf parsing failed|Can't create a session|ERROR_CODE:\s*7/i.test(text)) {
+    return "擦除模型损坏或未部署，请清除站点缓存后重试；若仍失败请重新发布含模型的版本"
   }
   if (/migan_no_boxes/i.test(text)) {
     return "未识别到文字框，无法擦除"

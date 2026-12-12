@@ -439,7 +439,8 @@ async function confirmExtract() {
   try {
     await showConfirmDialog({
       title: "智能提取文字",
-      message: "将识别海报文字并自动擦除原字，成功后清空现有图层并替换为可编辑文字。"
+      message:
+        "将识别海报文字并自动擦除原字，成功后清空现有图层并替换为可编辑文字。建议海报文字少而干净时效果更佳；文字过多时识别与擦除可能不理想。"
     })
   } catch {
     return

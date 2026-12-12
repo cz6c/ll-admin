@@ -28,7 +28,13 @@ async function download(url) {
   if (!existsSync(outDir)) mkdirSync(outDir, { recursive: true })
   const { Readable } = await import("node:stream")
   await pipeline(Readable.fromWeb(res.body), createWriteStream(outFile))
-  console.log(`Saved ${outFile}`)
+  const { statSync } = await import("node:fs")
+  const size = statSync(outFile).size
+  // 官方约 28079181；过小多半是 HTML/镜像错误页
+  if (size < 20_000_000) {
+    throw new Error(`downloaded file too small: ${size} bytes from ${url}`)
+  }
+  console.log(`Saved ${outFile} (${size} bytes)`)
 }
 
 let lastError

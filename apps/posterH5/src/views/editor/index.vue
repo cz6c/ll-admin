@@ -418,11 +418,12 @@ async function applyBrushErase() {
       loading.message = message
     })
     await poster.replaceBackgroundKeepingOverlays(erased.dataUrl)
-    exitEraseMode()
+    // 成功后留在擦除态，仅清笔迹，方便连续涂抹
+    clearBrush()
     refreshFlags()
     loading.close()
     await nextTick()
-    toast("已擦除涂抹区域")
+    toast("已擦除")
   } catch (error: unknown) {
     loading.close()
     const raw = error instanceof Error ? error.message : String(error || "")

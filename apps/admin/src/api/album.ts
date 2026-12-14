@@ -3,7 +3,7 @@
  * 职责：扫描设置之外的按需能力（HEVC 播放代理、重复检测等）
  */
 import { invoke } from "@tauri-apps/api/core";
-import type { DuplicateGroup } from "@/views/album/types";
+import type { DuplicateGroup, MediaFile } from "@/views/album/types";
 
 /** `album/settings.json` 相册本地设置 */
 export interface AlbumSettings {
@@ -52,6 +52,18 @@ export async function resolveDuplicateThumb(path: string): Promise<string | null
  */
 export async function deleteAlbumLocal(paths: string[]): Promise<number> {
   return invoke<number>("album_delete_local", { paths });
+}
+
+/**
+ * 擦除结果另存副本（同目录 JPEG），入库并生成缩略图
+ * @param sourcePath 原图绝对路径
+ * @param jpegBytes JPEG 字节
+ */
+export async function saveAlbumErasedCopy(sourcePath: string, jpegBytes: Uint8Array): Promise<MediaFile> {
+  return invoke<MediaFile>("album_save_erased_copy", {
+    sourcePath,
+    jpegBytes: Array.from(jpegBytes)
+  });
 }
 
 /** 批量修改拍摄时间：可覆盖已有值；可选写 JPEG EXIF；可能改同步风格文件名前缀 */

@@ -14,3 +14,6 @@ export const optimizeDepsInclude = [
   "vxe-table",
   "vxe-pc-ui"
 ];
+
+/** onnxruntime-web 含 wasm，避免预构建拆坏（与 posterH5 一致） */
+export const optimizeDepsExclude = ["onnxruntime-web"];

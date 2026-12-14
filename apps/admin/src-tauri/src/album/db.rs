@@ -303,6 +303,19 @@ fn now_secs() -> i64 {
     .unwrap_or(0)
 }
 
+/// 单条媒体入库（擦除另存等场景）
+pub fn upsert_media_file(conn: &Connection, root: &str, file: &MediaFile) -> Result<(), String> {
+  upsert_media_impl(
+    conn,
+    root,
+    &file.rel_dir,
+    file,
+    file.thumb_path.as_deref(),
+    file.preview_path.as_deref(),
+    file.playback_path.as_deref(),
+  )
+}
+
 /// 写入或更新单条媒体索引（裸 SQL 实现，供批量事务复用）
 fn upsert_media_impl(
   conn: &Connection,

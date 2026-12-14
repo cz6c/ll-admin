@@ -1,10 +1,11 @@
 <!--
   灯箱内图片缩放/平移/旋转
-  职责：滚轮缩放、双击放大/还原、拖拽平移、90° 旋转；工具栏 Teleport 至父传入挂载点
+  职责：滚轮缩放、双击放大/还原、拖拽平移、方向键平移、90° 旋转；工具栏 Teleport 至父传入挂载点
   适用：MediaViewer 包裹静态图/Live 静帧；单独视频不启用
   @note 平移与旋转分层：拖拽始终沿屏幕方向，避免 rotate 后拖动手感错位
   @note 工具栏不在图片上绘制，避免与 Live 长按播放抢操作
   @note 放大把旋转层写成「适配尺寸 × 倍率」的像素框，子节点拉满该框。transform:scale 会糊；只抬 max-width 会在原图或内容区停住
+  @note 放大后方向键平移（擦除态也可用）；擦除态禁用拖拽以免抢笔刷
 -->
 <script setup lang="ts">
 import { useEventListener, useResizeObserver } from "@vueuse/core";
@@ -17,6 +18,8 @@ const props = withDefaults(
     active?: boolean;
     /** 顶栏缩放工具挂载点（MediaViewer 顶栏 zoom 槽） */
     toolbarTarget?: HTMLElement | null;
+    /** 擦除态：保留滚轮缩放，禁止拖拽平移（笔刷层接管指针） */
+    eraseMode?: boolean;
     minScale?: number;
     maxScale?: number;
     /** 工具栏步进、滚轮单次倍率 */
@@ -26,6 +29,7 @@ const props = withDefaults(
     resetKey: null,
     active: true,
     toolbarTarget: null,
+    eraseMode: false,
     minScale: 1,
     maxScale: 5,
     step: 0.25
@@ -52,14 +56,20 @@ const fitW = ref(0);
 const fitH = ref(0);
 
 const DRAG_THRESHOLD_PX = 4;
+/** 方向键单次平移像素；Shift 加速 */
+const KEY_PAN_STEP_PX = 48;
+const KEY_PAN_STEP_FAST_PX = 96;
 
 let dragOrigin = { x: 0, y: 0, tx: 0, ty: 0 };
 let dragPointerId: number | null = null;
 let dragPending = false;
 
 const scaleLabel = computed(() => `${Math.round(scale.value * 100)}%`);
-/** 仅放大后可拖；100% 时避免与 Live 按下播放抢事件 */
+/** 仅放大后可平移；100% 时避免与切图 / Live 按下播放抢事件 */
 const canPan = computed(() => scale.value > props.minScale + 0.001);
+
+/** 供父灯箱判断：放大可平移时方向键勿再切图 */
+defineExpose({ canPan });
 
 const panStyle = computed(() => ({
   transform: `translate3d(${translateX.value}px, ${translateY.value}px, 0)`,
@@ -194,7 +204,8 @@ function onWheel(event: WheelEvent) {
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (!canPan.value || event.button !== 0) return;
+  // 擦除态由笔刷层处理涂抹；平移改走方向键，避免与涂抹抢指针
+  if (props.eraseMode || !canPan.value || event.button !== 0) return;
   // 阻止浏览器默认拖图、Live 按下播放等与平移抢指针
   event.preventDefault();
   event.stopPropagation();
@@ -231,6 +242,41 @@ function onPointerUp(event: PointerEvent) {
   }
   endDrag();
 }
+
+/**
+ * 放大后方向键平移（擦除 / 非擦除均可用）
+ * @returns 是否已处理（父灯箱据此跳过切图）
+ */
+function onKeyPan(event: KeyboardEvent): boolean {
+  if (!props.active || !canPan.value) return false;
+  const step = event.shiftKey ? KEY_PAN_STEP_FAST_PX : KEY_PAN_STEP_PX;
+  let dx = 0;
+  let dy = 0;
+  switch (event.key) {
+    case "ArrowLeft":
+      dx = step;
+      break;
+    case "ArrowRight":
+      dx = -step;
+      break;
+    case "ArrowUp":
+      dy = step;
+      break;
+    case "ArrowDown":
+      dy = -step;
+      break;
+    default:
+      return false;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  transitionEnabled.value = false;
+  translateX.value += dx;
+  translateY.value += dy;
+  return true;
+}
+
+useEventListener(window, "keydown", onKeyPan, { capture: true });
 
 watch(
   () => props.resetKey,
@@ -307,7 +353,7 @@ useEventListener(window, "pointercancel", onPointerUp);
     <div
       ref="stageRef"
       class="media-preview-zoom__stage"
-      :class="{ 'is-grabbing': dragging, 'is-pannable': canPan }"
+      :class="{ 'is-grabbing': dragging, 'is-pannable': canPan && !eraseMode, 'is-erase': eraseMode }"
       @wheel="onWheel"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
@@ -335,6 +381,9 @@ useEventListener(window, "pointercancel", onPointerUp);
 }
 
 .media-preview-zoom__toolbar {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
   padding: 2px 4px;
   border-radius: 8px;
   background: var(--color-overlay-hover);
@@ -370,6 +419,11 @@ useEventListener(window, "pointercancel", onPointerUp);
 
   &.is-grabbing {
     cursor: grabbing;
+  }
+
+  &.is-erase {
+    /* 热点落在橡皮头尖端；笔刷 canvas 上会再覆同一光标 */
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23f5f5f5' stroke='%231f1f1f' stroke-width='1.2' d='M14.12 3.88a2 2 0 0 1 2.83 0l3.17 3.17a2 2 0 0 1 0 2.83L11.3 18.7H5.3v-6l8.82-8.82z'/%3E%3Cpath fill='%23ff7875' stroke='%231f1f1f' stroke-width='1.2' d='M5.3 12.7v6h6l2.12-2.12-3.88-3.88z'/%3E%3Cpath stroke='%231f1f1f' stroke-width='1.5' stroke-linecap='round' d='M3.5 20.5h12'/%3E%3C/svg%3E") 5 20, cell;
   }
 
   /* 禁止浏览器把 img 当链接拖走，否则平移像「没反应」 */

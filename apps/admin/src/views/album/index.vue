@@ -434,6 +434,24 @@ function onViewerClose(filePath?: string) {
   if (filePath && viewMode.value === "gallery") void revealFilePath(filePath);
 }
 
+/** 擦除另存：并入当前列表并打开新文件 */
+function onErasedSaved(file: MediaFile) {
+  const rel = (file.relDir ?? ".").trim() || ".";
+  let group = groups.value.find(g => g.relPath === rel || g.dirName === rel);
+  if (!group) {
+    group = groups.value[0];
+    if (!group) {
+      groups.value = [{ dirName: rel === "." ? "根目录" : rel, dirPath: "", relPath: rel, files: [file] }];
+    } else {
+      group.files = [file, ...group.files];
+    }
+  } else if (!group.files.some(f => f.path === file.path)) {
+    group.files = [file, ...group.files];
+  }
+  viewerState.value = null;
+  nextTick(() => openViewer(file));
+}
+
 function onDuplicatesDeleted() {
   void scan(true);
 }
@@ -708,6 +726,7 @@ onBeforeUnmount(() => {
       :initial-file-idx="viewerState.fileIdx"
       @close="onViewerClose"
       @delete="onDeleteLocal"
+      @erased-saved="onErasedSaved"
     />
 
     <AlbumIcloudSync />

@@ -3,7 +3,7 @@
   职责：图/视频/实况预览；Esc/方向键；缩放顶栏（静态图/Live）+ 信息/删除；底栏胶片条（含左右切）
   适用：album/index.vue（同步抽屉不提供灯箱）
   @note Teleport body；CS 下 top/高度扣 --cs-shell-bar-height，z-index 低于 ToolsBar(2000)；信息 Tooltip 介于灯箱与顶栏之间
-  @note 静态图支持擦除态：右侧操作栏 + 缩放叠笔刷；另存副本不覆盖原图
+  @note 静态图与实况静帧支持擦除态（WebView MI-GAN）；另存为普通 JPEG 副本，不改原图/不动 MOV
 -->
 <script setup lang="ts">
 import LivePhotoPlayer from "./LivePhotoPlayer.vue";
@@ -77,7 +77,11 @@ const eraseDisplaySrc = computed(() => {
   }
   return "";
 });
-const canShowEraseEntry = computed(() => inTauri && current.value?.file.kind === "image" && !loadFailed.value);
+/** 普通图与实况静帧可擦除；视频不可 */
+const canShowEraseEntry = computed(() => {
+  const kind = current.value?.file.kind;
+  return inTauri && (kind === "image" || kind === "livephoto") && !loadFailed.value;
+});
 
 const flatFiles = computed<FlatFile[]>(() => {
   const result: FlatFile[] = [];
@@ -287,7 +291,10 @@ function syncBrushCanvasSize() {
 
 function clearBrush() {
   const canvas = brushCanvasRef.value;
-  if (!canvas || !brushCtx) return;
+  if (!canvas) return;
+  // 每次取新 context，避免缩放后旧 ctx 清不掉，看起来像「擦了没变化」
+  brushCtx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!brushCtx) return;
   brushCtx.clearRect(0, 0, canvas.width, canvas.height);
   hasBrushStroke.value = false;
 }
@@ -351,7 +358,8 @@ function onBrushUp(event: PointerEvent) {
 
 async function enterEraseMode() {
   const file = current.value?.file;
-  if (!file || file.kind !== "image" || !inTauri) return;
+  // 实况只擦静帧图（path / previewPath），不动配对 MOV
+  if (!file || (file.kind !== "image" && file.kind !== "livephoto") || !inTauri) return;
   const src = imagePreviewSrc(file);
   try {
     const res = await fetch(src);
@@ -404,7 +412,7 @@ async function applyErase() {
       if (prev) source = prev;
     }
     const engine = await getInpaintEngine();
-    const result = await engine.erase(source, hostMask);
+    const result = await engine.erase(source, hostMask, tip => $feedback.loading(tip));
     const nextIndex = eraseHistoryIndex.value + 1;
     eraseHistory.value = eraseHistory.value.slice(0, nextIndex);
     eraseBlobs.value = eraseBlobs.value.slice(0, nextIndex);
@@ -568,15 +576,17 @@ onMounted(() => {
           <template v-if="current">
             <a-result v-if="loadFailed" status="error" title="无法加载该文件" :sub-title="current.file.name" class="viewer-result" />
 
+            <!-- 普通图，或实况进入擦除态时只展示静帧叠笔刷 -->
             <div
-              v-else-if="current.file.kind === 'image'"
+              v-else-if="current.file.kind === 'image' || (eraseMode && current.file.kind === 'livephoto')"
               ref="eraseWrapRef"
               class="erase-media-wrap"
               :class="{ 'is-erase': eraseMode }"
             >
               <img
                 v-if="eraseDisplaySrc"
-                class="viewer-media viewer-img"
+                :key="`erase-${eraseHistoryIndex}`"
+                class="viewer-media viewer-img ant-image-img"
                 :src="eraseDisplaySrc"
                 alt=""
                 draggable="false"

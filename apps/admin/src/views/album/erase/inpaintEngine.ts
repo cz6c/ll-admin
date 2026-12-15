@@ -1,7 +1,7 @@
 /**
  * 相册擦除推理引擎契约
- * 职责：统一 WASM / 未来 Rust 推理入口，调用方只依赖本接口
- * 适用：MediaViewer 擦除态；二期用 RustInpaintEngine 替换实现即可
+ * 职责：统一 WebView WASM MI-GAN 推理入口，调用方只依赖本接口
+ * 适用：MediaViewer 擦除态
  */
 
 /** 擦除进度文案（UI loading） */
@@ -28,7 +28,7 @@ export interface InpaintEngine {
   ): Promise<InpaintResult>;
 }
 
-/** 当前活动引擎；二期切换为 Rust 实现时只改这里 */
+/** 当前活动引擎（WASM MI-GAN） */
 let activeEngine: InpaintEngine | null = null;
 
 /**
@@ -42,7 +42,7 @@ export async function getInpaintEngine(): Promise<InpaintEngine> {
 }
 
 /**
- * 测试或二期注入用：替换活动引擎
+ * 测试注入用：替换活动引擎
  */
 export function setInpaintEngine(engine: InpaintEngine | null) {
   activeEngine = engine;

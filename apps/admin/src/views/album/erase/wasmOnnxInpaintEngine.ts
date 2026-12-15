@@ -1,7 +1,7 @@
 /**
- * 一期：WebView 内 ONNX MI-GAN 擦除
+ * WebView 内 ONNX MI-GAN 擦除
  * 职责：实现 InpaintEngine；mask 极性 0=洞 / 255=保留
- * @note 二期 Rust 引擎替换时本文件可保留作回退
+ * 适用：灯箱擦除主路径
  */
 import * as ort from "onnxruntime-web";
 import type { InpaintEngine, InpaintProgress, InpaintResult } from "./inpaintEngine";

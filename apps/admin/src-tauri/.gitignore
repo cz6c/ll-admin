@@ -7,4 +7,10 @@
 /resources/icloud-sync-agent.exe
 /resources/ffmpeg.exe
 /resources/ffprobe.exe
+# 二期 LaMa 本地残留（已撤主路径，勿入库）
+/resources/lama_*.onnx
+/resources/onnxruntime*.dll
+/resources/DirectML.dll
+/resources/_probe_out.jpg
 /vendor/ffmpeg/
+/vendor/lama/

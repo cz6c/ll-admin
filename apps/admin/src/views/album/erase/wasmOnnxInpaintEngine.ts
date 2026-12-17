@@ -21,7 +21,8 @@ export function createWasmOnnxInpaintEngine(): InpaintEngine {
         throw new Error("migan_invalid_image");
       }
       const mask = hostBrushToMaskChw(hostMask, naturalWidth, naturalHeight);
-      if (countHoles(mask) < 8) {
+      // 放大后小圈映射到原图像素可能很少；4 足以区分误触
+      if (countHoles(mask) < 4) {
         bitmap.close();
         throw new Error("migan_no_brush");
       }
@@ -145,12 +146,17 @@ function hostBrushToMaskChw(hostMask: ImageData, naturalWidth: number, naturalHe
   if (!nctx) throw new Error("migan_canvas_unavailable");
   nctx.fillStyle = "#000000";
   nctx.fillRect(0, 0, naturalWidth, naturalHeight);
-  nctx.imageSmoothingEnabled = true;
+  // 放大圈选时 host 大于原图，向下采样；双线性会把小白斑糊没 → 看起来「小圈没效果」
+  // 仅在显示层小于原图（上采样）时开平滑
+  const downscaling = hw > naturalWidth || hh > naturalHeight;
+  nctx.imageSmoothingEnabled = !downscaling;
   nctx.drawImage(hostCanvas, 0, 0, hw, hh, 0, 0, naturalWidth, naturalHeight);
   const nat = nctx.getImageData(0, 0, naturalWidth, naturalHeight);
   const mask = new Uint8Array(naturalWidth * naturalHeight);
+  // 下采样边缘可能偏灰：阈值略降，避免小洞被判成保留
+  const holeThresh = downscaling ? 32 : 127;
   for (let i = 0; i < mask.length; i++) {
-    mask[i] = nat.data[i * 4] > 127 ? 0 : 255;
+    mask[i] = nat.data[i * 4] > holeThresh ? 0 : 255;
   }
   return mask;
 }

@@ -5,7 +5,9 @@
   @note 平移与旋转分层：拖拽始终沿屏幕方向，避免 rotate 后拖动手感错位
   @note 工具栏不在图片上绘制，避免与 Live 长按播放抢操作
   @note 放大把旋转层写成「适配尺寸 × 倍率」的像素框，子节点拉满该框。transform:scale 会糊；只抬 max-width 会在原图或内容区停住
-  @note 放大后方向键平移（擦除态也可用）；擦除态禁用拖拽以免抢笔刷
+  @note 放大后方向键平移（擦除态也可用）；擦除态禁用拖拽以免抢套索
+  @note 擦除态禁用旋转（进入时复位）；抓手 erasePanTool 时可拖平移（替代方向键）
+  @note lockTransform：拖圈/推理中禁止滚轮与改构图
 -->
 <script setup lang="ts">
 import { useEventListener, useResizeObserver } from "@vueuse/core";
@@ -18,8 +20,12 @@ const props = withDefaults(
     active?: boolean;
     /** 顶栏缩放工具挂载点（MediaViewer 顶栏 zoom 槽） */
     toolbarTarget?: HTMLElement | null;
-    /** 擦除态：保留滚轮缩放，禁止拖拽平移（笔刷层接管指针） */
+    /** 擦除态：保留滚轮缩放（未 lock 时）；默认禁止拖拽以免抢套索 */
     eraseMode?: boolean;
+    /** 擦除态抓手工具：允许拖拽平移（此时套索层 pointer-events:none） */
+    erasePanTool?: boolean;
+    /** 拖圈/闭合动画/推理中：禁止滚轮缩放与方向键平移 */
+    lockTransform?: boolean;
     minScale?: number;
     maxScale?: number;
     /** 工具栏步进、滚轮单次倍率 */
@@ -30,6 +36,8 @@ const props = withDefaults(
     active: true,
     toolbarTarget: null,
     eraseMode: false,
+    erasePanTool: false,
+    lockTransform: false,
     minScale: 1,
     maxScale: 5,
     step: 0.25
@@ -65,11 +73,26 @@ let dragPointerId: number | null = null;
 let dragPending = false;
 
 const scaleLabel = computed(() => `${Math.round(scale.value * 100)}%`);
-/** 仅放大后可平移；100% 时避免与切图 / Live 按下播放抢事件 */
+/** 非擦除：仅放大可平移，避免与切图 / Live 按下播放抢事件 */
 const canPan = computed(() => scale.value > props.minScale + 0.001);
 
-/** 供父灯箱判断：放大可平移时方向键勿再切图 */
-defineExpose({ canPan });
+/**
+ * 供父灯箱：放大可平移时勿切图；擦除态进入时复位旋转（套索坐标不跟 CSS rotate）
+ */
+function resetRotation() {
+  if (rotation.value === 0) return;
+  transitionEnabled.value = true;
+  rotation.value = 0;
+}
+
+/** 擦除抓手：任意倍率可拖（含 100%）；非擦除仍仅放大后可拖 */
+const allowPointerPan = computed(() => {
+  if (props.lockTransform) return false;
+  if (props.eraseMode) return props.erasePanTool;
+  return canPan.value;
+});
+
+defineExpose({ canPan, resetRotation });
 
 const panStyle = computed(() => ({
   transform: `translate3d(${translateX.value}px, ${translateY.value}px, 0)`,
@@ -167,25 +190,31 @@ function applyScale(nextScale: number, animate = false) {
 }
 
 function zoomIn() {
+  if (props.lockTransform) return;
   applyScale(scale.value + props.step);
 }
 
 function zoomOut() {
+  if (props.lockTransform) return;
   applyScale(scale.value - props.step);
 }
 
 function rotateLeft() {
+  // 擦除态禁用旋转：套索 overlay 与 CSS rotate 不同系，会严重错位
+  if (props.eraseMode || props.lockTransform) return;
   transitionEnabled.value = true;
   rotation.value -= 90;
 }
 
 function rotateRight() {
+  if (props.eraseMode || props.lockTransform) return;
   transitionEnabled.value = true;
   rotation.value += 90;
 }
 
 /** 点击比例：还原缩放/旋转/平移 */
 function resetView() {
+  if (props.lockTransform) return;
   transitionEnabled.value = true;
   resetTransform();
 }
@@ -199,13 +228,14 @@ function endDrag() {
 function onWheel(event: WheelEvent) {
   event.preventDefault();
   event.stopPropagation();
+  if (props.lockTransform) return;
   const delta = event.deltaY > 0 ? -props.step : props.step;
   applyScale(scale.value + delta);
 }
 
 function onPointerDown(event: PointerEvent) {
-  // 擦除态由笔刷层处理涂抹；平移改走方向键，避免与涂抹抢指针
-  if (props.eraseMode || !canPan.value || event.button !== 0) return;
+  // 擦除默认由套索层接管；开启抓手后允许拖动画布
+  if (!allowPointerPan.value || event.button !== 0) return;
   // 阻止浏览器默认拖图、Live 按下播放等与平移抢指针
   event.preventDefault();
   event.stopPropagation();
@@ -248,7 +278,8 @@ function onPointerUp(event: PointerEvent) {
  * @returns 是否已处理（父灯箱据此跳过切图）
  */
 function onKeyPan(event: KeyboardEvent): boolean {
-  if (!props.active || !canPan.value) return false;
+  // 擦除态改走抓手拖动，不再用方向键平移
+  if (!props.active || props.eraseMode || props.lockTransform || !canPan.value) return false;
   const step = event.shiftKey ? KEY_PAN_STEP_FAST_PX : KEY_PAN_STEP_PX;
   let dx = 0;
   let dy = 0;
@@ -320,27 +351,46 @@ useEventListener(window, "pointercancel", onPointerUp);
       <div class="media-preview-zoom__toolbar">
         <a-space :size="0" align="center">
           <a-button-group>
-            <a-button type="text" title="逆时针旋转" aria-label="逆时针旋转" @click="rotateLeft">
+            <a-button
+              type="text"
+              title="逆时针旋转"
+              aria-label="逆时针旋转"
+              :disabled="eraseMode || lockTransform"
+              @click="rotateLeft"
+            >
               <template #icon>
                 <CcIconifyIcon icon="ant-design:rotate-left-outlined" width="20" height="20" />
               </template>
             </a-button>
-            <a-button type="text" title="顺时针旋转" aria-label="顺时针旋转" @click="rotateRight">
+            <a-button
+              type="text"
+              title="顺时针旋转"
+              aria-label="顺时针旋转"
+              :disabled="eraseMode || lockTransform"
+              @click="rotateRight"
+            >
               <template #icon>
                 <CcIconifyIcon icon="ant-design:rotate-right-outlined" width="20" height="20" />
               </template>
             </a-button>
           </a-button-group>
 
-          <a-button type="text" class="scale-label" title="点击还原" aria-label="还原缩放与旋转" @click="resetView">{{ scaleLabel }}</a-button>
+          <a-button
+            type="text"
+            class="scale-label"
+            title="点击还原"
+            aria-label="还原缩放与旋转"
+            :disabled="lockTransform"
+            @click="resetView"
+          >{{ scaleLabel }}</a-button>
 
           <a-button-group>
-            <a-button type="text" title="缩小" aria-label="缩小" @click="zoomOut">
+            <a-button type="text" title="缩小" aria-label="缩小" :disabled="lockTransform" @click="zoomOut">
               <template #icon>
                 <CcIconifyIcon icon="ant-design:zoom-out-outlined" width="20" height="20" />
               </template>
             </a-button>
-            <a-button type="text" title="放大" aria-label="放大" @click="zoomIn">
+            <a-button type="text" title="放大" aria-label="放大" :disabled="lockTransform" @click="zoomIn">
               <template #icon>
                 <CcIconifyIcon icon="ant-design:zoom-in-outlined" width="20" height="20" />
               </template>
@@ -353,7 +403,12 @@ useEventListener(window, "pointercancel", onPointerUp);
     <div
       ref="stageRef"
       class="media-preview-zoom__stage"
-      :class="{ 'is-grabbing': dragging, 'is-pannable': canPan && !eraseMode, 'is-erase': eraseMode }"
+      :class="{
+        'is-grabbing': dragging,
+        'is-pannable': allowPointerPan,
+        'is-erase': eraseMode && !erasePanTool,
+        'is-erase-pan': eraseMode && erasePanTool
+      }"
       @wheel="onWheel"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
@@ -391,9 +446,18 @@ useEventListener(window, "pointercancel", onPointerUp);
 
   :deep(.ant-btn) {
     color: var(--color-text-secondary);
-    &:hover {
+    &:hover:not(:disabled) {
       color: var(--color-text-light-solid);
       background: var(--color-fill);
+    }
+    /* 禁用置灰：擦除态旋转等需一眼可辨 */
+    &:disabled,
+    &.ant-btn-disabled {
+      color: var(--color-text-quaternary) !important;
+      background: transparent !important;
+      border-color: transparent !important;
+      opacity: 0.35;
+      cursor: not-allowed;
     }
   }
 
@@ -421,9 +485,16 @@ useEventListener(window, "pointercancel", onPointerUp);
     cursor: grabbing;
   }
 
+  &.is-erase-pan {
+    cursor: grab;
+    &.is-grabbing {
+      cursor: grabbing;
+    }
+  }
+
   &.is-erase {
-    /* 热点落在橡皮头尖端；笔刷 canvas 上会再覆同一光标 */
-    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23f5f5f5' stroke='%231f1f1f' stroke-width='1.2' d='M14.12 3.88a2 2 0 0 1 2.83 0l3.17 3.17a2 2 0 0 1 0 2.83L11.3 18.7H5.3v-6l8.82-8.82z'/%3E%3Cpath fill='%23ff7875' stroke='%231f1f1f' stroke-width='1.2' d='M5.3 12.7v6h6l2.12-2.12-3.88-3.88z'/%3E%3Cpath stroke='%231f1f1f' stroke-width='1.5' stroke-linecap='round' d='M3.5 20.5h12'/%3E%3C/svg%3E") 5 20, cell;
+    /* 套索态默认画笔；抓手开启时由 is-erase-pan / 套索层 pointer-events 接管 */
+    cursor: crosshair;
   }
 
   /* 禁止浏览器把 img 当链接拖走，否则平移像「没反应」 */

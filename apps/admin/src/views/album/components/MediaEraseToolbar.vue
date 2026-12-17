@@ -1,15 +1,14 @@
 <!--
   灯箱擦除操作栏（顶栏右侧槽）
-  职责：笔刷、清空、撤销/重做、开始擦除、保存、取消；单条不拆底栏
+  职责：抓手平移、撤销/重做结果、保存、退出擦除；套索松手即擦
   @note 高度/内边距与缩放栏 media-preview-zoom__toolbar、信息栏 viewer-top-toolbar__extra 对齐
 -->
 <script setup lang="ts">
 defineOptions({ name: "MediaEraseToolbar" });
 
-const brushSize = defineModel<number>("brushSize", { required: true });
+const panTool = defineModel<boolean>("panTool", { default: false });
 
 defineProps<{
-  hasBrushStroke: boolean;
   canUndo: boolean;
   canRedo: boolean;
   canSave: boolean;
@@ -17,36 +16,57 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{
-  clear: [];
   undo: [];
   redo: [];
-  apply: [];
   save: [];
   cancel: [];
 }>();
+
+function togglePan() {
+  panTool.value = !panTool.value;
+}
 </script>
 
 <template>
   <div class="erase-toolbar" @click.stop @dblclick.stop>
-    <span class="erase-toolbar__label">笔刷</span>
-    <a-slider v-model:value="brushSize" :min="8" :max="72" :disabled="busy" class="erase-toolbar__slider" />
-    <span class="erase-toolbar__size">{{ brushSize }}</span>
-    <a-button type="text" :disabled="busy || !hasBrushStroke" title="清空" aria-label="清空" @click="emit('clear')">
+    <a-button
+      type="text"
+      class="erase-toolbar__icon erase-toolbar__pan"
+      :class="{ 'is-active': panTool }"
+      :disabled="busy"
+      :title="panTool ? '退出拖动' : '拖动平移'"
+      :aria-label="panTool ? '退出拖动' : '拖动平移'"
+      :aria-pressed="panTool"
+      @click="togglePan"
+    >
       <template #icon>
-        <CcIconifyIcon icon="carbon:reset" width="20" height="20" />
+        <CcIconifyIcon icon="akar-icons:hand" width="20" height="20" />
       </template>
     </a-button>
-    <a-button type="text" title="撤销" aria-label="撤销" :disabled="busy || !canUndo" @click="emit('undo')">
+    <a-button
+      type="text"
+      class="erase-toolbar__icon"
+      title="撤销"
+      aria-label="撤销"
+      :disabled="busy || !canUndo"
+      @click="emit('undo')"
+    >
       <template #icon>
         <CcIconifyIcon icon="andrsrxn:undo" width="20" height="20" />
       </template>
     </a-button>
-    <a-button type="text" title="重做" aria-label="重做" :disabled="busy || !canRedo" @click="emit('redo')">
+    <a-button
+      type="text"
+      class="erase-toolbar__icon"
+      title="重做"
+      aria-label="重做"
+      :disabled="busy || !canRedo"
+      @click="emit('redo')"
+    >
       <template #icon>
         <CcIconifyIcon icon="andrsrxn:redo" width="20" height="20" />
       </template>
     </a-button>
-    <a-button type="primary" size="small" :disabled="busy || !hasBrushStroke" :loading="busy" @click="emit('apply')">擦除</a-button>
     <a-divider type="vertical" />
     <a-button type="primary" size="small" :disabled="busy || !canSave" @click="emit('save')">保存</a-button>
     <a-button type="text" size="small" :disabled="busy" @click="emit('cancel')">取消</a-button>
@@ -73,13 +93,12 @@ const emit = defineEmits<{
       color: var(--color-text-light-solid);
       background: var(--color-fill);
     }
-    /* 禁用态置灰：原先透明度几乎看不出 */
     &:disabled,
     &.ant-btn-disabled {
       color: var(--color-text-quaternary) !important;
       background: transparent !important;
       border-color: transparent !important;
-      opacity: 0.38;
+      opacity: 0.35;
       cursor: not-allowed;
     }
   }
@@ -91,17 +110,7 @@ const emit = defineEmits<{
       color: var(--color-text-quaternary) !important;
       background: var(--color-fill-secondary) !important;
       border-color: transparent !important;
-      opacity: 0.45;
-    }
-  }
-
-  :deep(.ant-btn-default) {
-    &:disabled,
-    &.ant-btn-disabled {
-      color: var(--color-text-quaternary) !important;
-      background: transparent !important;
-      border-color: var(--color-border-secondary) !important;
-      opacity: 0.4;
+      opacity: 0.35;
     }
   }
 
@@ -112,20 +121,26 @@ const emit = defineEmits<{
   }
 }
 
-.erase-toolbar__label {
-  font-size: 13px;
-  flex-shrink: 0;
-  padding-left: 4px;
-}
+/**
+ * 抓手 / 撤销 / 重做：单独关 hover，避免与抓手选中态冲突
+ * 不波及保存、取消
+ */
+.erase-toolbar__icon {
+  &:hover:not(:disabled),
+  &:focus:not(:disabled) {
+    color: var(--color-text-secondary) !important;
+    background: transparent !important;
+  }
 
-.erase-toolbar__slider {
-  width: 88px;
-  margin: 0 8px;
-}
+  &.is-active:not(:disabled) {
+    color: var(--color-text-light-solid);
+    background: var(--color-fill);
 
-.erase-toolbar__size {
-  width: 22px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
+    &:hover,
+    &:focus {
+      color: var(--color-text-light-solid) !important;
+      background: var(--color-fill) !important;
+    }
+  }
 }
 </style>

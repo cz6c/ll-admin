@@ -3,7 +3,7 @@
   职责：图/视频/实况预览；Esc/方向键；缩放顶栏（静态图/Live）+ 信息/删除；底栏胶片条（含左右切）
   适用：album/index.vue（同步抽屉不提供灯箱）
   @note Teleport body；CS 下 top/高度扣 --cs-shell-bar-height，z-index 低于 ToolsBar(2000)；信息 Tooltip 介于灯箱与顶栏之间
-  @note 静态图与实况静帧支持擦除态（WebView MI-GAN）；另存为普通 JPEG 副本，不改原图/不动 MOV
+  @note 静态图与实况静帧支持套索圈选擦除（WebView MI-GAN）；松手即擦；另存 JPEG 副本不改原图/不动 MOV
 -->
 <script setup lang="ts">
 import LivePhotoPlayer from "./LivePhotoPlayer.vue";
@@ -15,11 +15,21 @@ import { nudgeAlbumPlayback, saveAlbumErasedCopy } from "@/api/album";
 import $feedback from "@/utils/feedback";
 import { getInpaintEngine } from "../erase/inpaintEngine";
 import { mapEraseErrorMessage } from "../erase/eraseErrors";
+import {
+  appendLassoPoint,
+  buildLassoMaskImageData,
+  finalizeLassoPath,
+  type LassoPoint
+} from "../erase/lassoMask";
+import { drawMarchingAnts, drawSelectionFill } from "../erase/lassoOverlay";
 import { isTauri } from "@/utils/tauri";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEventListener, useResizeObserver } from "@vueuse/core";
 import dayjs from "dayjs";
 import type { FlatFile, MediaFile, MediaGroup } from "../types";
+
+/** 套索会话相位（擦除态内） */
+type LassoPhase = "idle" | "drawing" | "closing" | "inferring";
 
 const props = defineProps<{
   groups: MediaGroup[];
@@ -43,29 +53,40 @@ const inTauri = isTauri();
 const currentIndex = ref(0);
 /** 缩放工具栏 Teleport 挂载点 */
 const zoomToolbarRef = ref<HTMLElement | null>(null);
-/** 缩放组件：放大可平移时方向键交给它，勿切图 */
-const previewZoomRef = ref<{ canPan?: boolean } | null>(null);
+/** 缩放组件：放大可平移时方向键交给它；擦除进入时复位旋转 */
+const previewZoomRef = ref<{ canPan?: boolean; resetRotation?: () => void } | null>(null);
 // 加载失败占位：切换时重置，避免上一张的失败态延续到下一张
 const loadFailed = ref(false);
 
-/** —— 擦除态 —— */
+/** —— 擦除态（套索松手即擦） —— */
 const eraseMode = ref(false);
-const eraseBusy = ref(false);
-const brushSize = ref(28);
-const hasBrushStroke = ref(false);
+const lassoPhase = ref<LassoPhase>("idle");
 /** 进入擦除时的原图绝对路径（保存时用） */
 const eraseSourcePath = ref("");
 /** 擦除结果历史（dataUrl）；index 指向当前展示 */
 const eraseHistory = ref<string[]>([]);
 const eraseHistoryIndex = ref(-1);
 const eraseBlobs = ref<(Blob | null)[]>([]);
-const brushCanvasRef = ref<HTMLCanvasElement | null>(null);
+const lassoCanvasRef = ref<HTMLCanvasElement | null>(null);
 const eraseWrapRef = ref<HTMLElement | null>(null);
-let brushCtx: CanvasRenderingContext2D | null = null;
-let drawing = false;
-let lastPt: { x: number; y: number } | null = null;
+let lassoCtx: CanvasRenderingContext2D | null = null;
+let lassoPoints: LassoPoint[] = [];
+let closedLassoPoints: LassoPoint[] = [];
+let lassoPointerId: number | null = null;
+let dashOffset = 0;
+let animRaf = 0;
+/** 推理世代：退出擦除态后忽略过期结果 */
+let eraseGeneration = 0;
 /** 推理用原图 Blob（进入擦除时拉取） */
 let eraseSourceBlob: Blob | null = null;
+
+const eraseBusy = computed(
+  () => lassoPhase.value === "closing" || lassoPhase.value === "inferring"
+);
+/** drawing / closing / inferring 时锁缩放平移 */
+const lockZoomTransform = computed(() => lassoPhase.value !== "idle");
+/** 擦除态抓手平移（含 100%）；与套索互斥 */
+const erasePanTool = ref(false);
 
 /** index=-1 为原图；>=0 为擦除结果栈 */
 const canEraseUndo = computed(() => eraseHistoryIndex.value >= 0);
@@ -275,85 +296,211 @@ function onToolbarDelete() {
   emit("delete", file);
 }
 
-function syncBrushCanvasSize() {
+function syncLassoCanvasSize() {
   const wrap = eraseWrapRef.value;
-  const canvas = brushCanvasRef.value;
+  const canvas = lassoCanvasRef.value;
   if (!wrap || !canvas) return;
   const w = Math.max(1, Math.floor(wrap.clientWidth));
   const h = Math.max(1, Math.floor(wrap.clientHeight));
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
-    brushCtx = canvas.getContext("2d", { willReadFrequently: true });
-    hasBrushStroke.value = false;
+    lassoCtx = canvas.getContext("2d", { willReadFrequently: true });
+    // resize 丢弃未完成圈
+    if (lassoPhase.value === "drawing") resetLassoStroke();
   }
 }
 
-function clearBrush() {
-  const canvas = brushCanvasRef.value;
-  if (!canvas) return;
-  // 每次取新 context，避免缩放后旧 ctx 清不掉，看起来像「擦了没变化」
-  brushCtx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!brushCtx) return;
-  brushCtx.clearRect(0, 0, canvas.width, canvas.height);
-  hasBrushStroke.value = false;
+function ensureLassoCtx(): CanvasRenderingContext2D | null {
+  const canvas = lassoCanvasRef.value;
+  if (!canvas) return null;
+  lassoCtx = canvas.getContext("2d", { willReadFrequently: true });
+  return lassoCtx;
 }
 
-function brushPos(event: PointerEvent) {
-  const canvas = brushCanvasRef.value;
+function clearLassoCanvas() {
+  const canvas = lassoCanvasRef.value;
+  const ctx = ensureLassoCtx();
+  if (!canvas || !ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+function resetLassoStroke() {
+  lassoPoints = [];
+  closedLassoPoints = [];
+  lassoPointerId = null;
+  if (lassoPhase.value === "drawing") lassoPhase.value = "idle";
+  stopLassoAnim();
+  clearLassoCanvas();
+}
+
+function lassoPos(event: PointerEvent): LassoPoint | null {
+  const canvas = lassoCanvasRef.value;
   if (!canvas) return null;
   const rect = canvas.getBoundingClientRect();
+  if (rect.width < 1 || rect.height < 1) return null;
   return {
     x: ((event.clientX - rect.left) / rect.width) * canvas.width,
     y: ((event.clientY - rect.top) / rect.height) * canvas.height
   };
 }
 
-function onBrushDown(event: PointerEvent) {
-  if (!eraseMode.value || eraseBusy.value) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const canvas = brushCanvasRef.value;
-  if (!canvas) return;
-  brushCtx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!brushCtx) return;
-  drawing = true;
-  lastPt = brushPos(event);
-  canvas.setPointerCapture(event.pointerId);
-  if (lastPt) {
-    brushCtx.beginPath();
-    brushCtx.fillStyle = "rgba(238, 10, 36, 0.45)";
-    brushCtx.arc(lastPt.x, lastPt.y, brushSize.value / 2, 0, Math.PI * 2);
-    brushCtx.fill();
-    hasBrushStroke.value = true;
+function stopLassoAnim() {
+  if (animRaf) {
+    cancelAnimationFrame(animRaf);
+    animRaf = 0;
   }
 }
 
-function onBrushMove(event: PointerEvent) {
-  if (!drawing || !brushCtx || !lastPt) return;
-  const pt = brushPos(event);
-  if (!pt) return;
-  brushCtx.strokeStyle = "rgba(238, 10, 36, 0.45)";
-  brushCtx.lineWidth = brushSize.value;
-  brushCtx.lineCap = "round";
-  brushCtx.lineJoin = "round";
-  brushCtx.beginPath();
-  brushCtx.moveTo(lastPt.x, lastPt.y);
-  brushCtx.lineTo(pt.x, pt.y);
-  brushCtx.stroke();
-  lastPt = pt;
-  hasBrushStroke.value = true;
+function paintLassoFrame(closed: boolean, withFill: boolean, pulse = 1) {
+  const canvas = lassoCanvasRef.value;
+  const ctx = ensureLassoCtx();
+  if (!canvas || !ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const pts = closed && closedLassoPoints.length ? closedLassoPoints : lassoPoints;
+  if (withFill && pts.length >= 3) drawSelectionFill(ctx, pts, pulse);
+  drawMarchingAnts(ctx, pts, closed, dashOffset);
 }
 
-function onBrushUp(event: PointerEvent) {
-  if (!drawing) return;
-  drawing = false;
-  lastPt = null;
+function startLassoAnim(mode: "drawing" | "closing" | "inferring") {
+  stopLassoAnim();
+  const tick = () => {
+    dashOffset = (dashOffset + 0.6) % 20;
+    const closed = mode !== "drawing";
+    const withFill = mode === "closing" || mode === "inferring";
+    const pulse =
+      mode === "inferring" ? 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(performance.now() / 220)) : 1;
+    paintLassoFrame(closed, withFill, pulse);
+    animRaf = requestAnimationFrame(tick);
+  };
+  animRaf = requestAnimationFrame(tick);
+}
+
+function onLassoDown(event: PointerEvent) {
+  if (!eraseMode.value || erasePanTool.value || lassoPhase.value !== "idle") return;
+  event.preventDefault();
+  event.stopPropagation();
+  const canvas = lassoCanvasRef.value;
+  const pt = lassoPos(event);
+  if (!canvas || !pt) return;
+  lassoPoints = [];
+  closedLassoPoints = [];
+  appendLassoPoint(lassoPoints, pt);
+  lassoPhase.value = "drawing";
+  lassoPointerId = event.pointerId;
+  canvas.setPointerCapture(event.pointerId);
+  startLassoAnim("drawing");
+}
+
+function onLassoMove(event: PointerEvent) {
+  if (lassoPhase.value !== "drawing" || lassoPointerId !== event.pointerId) return;
+  const pt = lassoPos(event);
+  if (!pt) return;
+  appendLassoPoint(lassoPoints, pt);
+}
+
+/**
+ * 释放指针捕获。
+ * @note 必须先清空 lassoPointerId：WebView 里 releasePointerCapture 常同步触发
+ * pointercancel，若仍持有 pointerId，cancel 会把路径清掉，松手后看起来「圈一下就没了」。
+ */
+function releaseLassoPointer(event: PointerEvent) {
+  lassoPointerId = null;
   try {
-    brushCanvasRef.value?.releasePointerCapture(event.pointerId);
+    lassoCanvasRef.value?.releasePointerCapture(event.pointerId);
   } catch {
     /* already released */
   }
+}
+
+async function onLassoUp(event: PointerEvent) {
+  if (lassoPhase.value !== "drawing") return;
+  if (lassoPointerId !== null && event.pointerId !== lassoPointerId) return;
+
+  // 先快照再释放：cancel 竞态不得清空正在 finalize 的点列
+  const canvas = lassoCanvasRef.value;
+  const snapshot = lassoPoints.slice();
+  releaseLassoPointer(event);
+
+  if (!canvas) {
+    resetLassoStroke();
+    return;
+  }
+  const finalized = finalizeLassoPath(snapshot, canvas.width, canvas.height);
+  if (!finalized.ok) {
+    $feedback.message.warning(
+      finalized.reason === "tooSmall" ? "圈选范围过小" : "请圈选要擦除的区域"
+    );
+    resetLassoStroke();
+    return;
+  }
+  closedLassoPoints = finalized.points;
+  lassoPoints = finalized.points;
+  await runLassoErasePipeline(canvas);
+}
+
+/** 系统取消手势：不触发推理；主动松手触发的 cancel 因 pointerId 已清空而忽略 */
+function onLassoCancel(event: PointerEvent) {
+  if (lassoPhase.value !== "drawing") return;
+  // 已进入 onLassoUp 释放流程时 pointerId 为空，切勿清路径
+  if (lassoPointerId === null || event.pointerId !== lassoPointerId) return;
+  releaseLassoPointer(event);
+  resetLassoStroke();
+}
+
+/**
+ * closing 确认动画 → inferring（与 MI-GAN 并行，最短约 400ms）→ 写历史
+ */
+async function runLassoErasePipeline(canvas: HTMLCanvasElement) {
+  if (!eraseSourceBlob) {
+    $feedback.message.warning("无法擦除：缺少底图");
+    resetLassoStroke();
+    return;
+  }
+  const gen = ++eraseGeneration;
+  const hostMask = buildLassoMaskImageData(canvas.width, canvas.height, closedLassoPoints);
+
+  lassoPhase.value = "closing";
+  startLassoAnim("closing");
+  await sleep(300);
+  if (gen !== eraseGeneration || !eraseMode.value) return;
+
+  lassoPhase.value = "inferring";
+  startLassoAnim("inferring");
+
+  let source = eraseSourceBlob;
+  if (eraseHistoryIndex.value >= 0) {
+    const prev = eraseBlobs.value[eraseHistoryIndex.value];
+    if (prev) source = prev;
+  }
+
+  const inferStarted = performance.now();
+  try {
+    const engine = await getInpaintEngine();
+    const result = await engine.erase(source, hostMask);
+    const waitMore = Math.max(0, 400 - (performance.now() - inferStarted));
+    if (waitMore > 0) await sleep(waitMore);
+    if (gen !== eraseGeneration || !eraseMode.value) return;
+
+    const nextIndex = eraseHistoryIndex.value + 1;
+    eraseHistory.value = eraseHistory.value.slice(0, nextIndex);
+    eraseBlobs.value = eraseBlobs.value.slice(0, nextIndex);
+    eraseHistory.value.push(result.dataUrl);
+    eraseBlobs.value.push(result.blob);
+    eraseHistoryIndex.value = eraseHistory.value.length - 1;
+    resetLassoStroke();
+    lassoPhase.value = "idle";
+    $feedback.message.success("已擦除");
+  } catch (e) {
+    if (gen !== eraseGeneration || !eraseMode.value) return;
+    resetLassoStroke();
+    lassoPhase.value = "idle";
+    $feedback.message.error(mapEraseErrorMessage(e));
+  }
+}
+
+function sleep(ms: number) {
+  return new Promise<void>(resolve => setTimeout(resolve, ms));
 }
 
 async function enterEraseMode() {
@@ -372,80 +519,54 @@ async function enterEraseMode() {
   eraseHistory.value = [];
   eraseHistoryIndex.value = -1;
   eraseBlobs.value = [];
+  lassoPhase.value = "idle";
+  erasePanTool.value = false;
   eraseMode.value = true;
   await nextTick();
-  syncBrushCanvasSize();
-  clearBrush();
+  // 套索坐标不跟 CSS rotate；进入擦除态强制回正，并禁用旋转按钮
+  previewZoomRef.value?.resetRotation?.();
+  await nextTick();
+  syncLassoCanvasSize();
+  resetLassoStroke();
 }
 
 function exitEraseMode() {
+  eraseGeneration += 1;
+  stopLassoAnim();
   eraseMode.value = false;
-  eraseBusy.value = false;
+  erasePanTool.value = false;
+  lassoPhase.value = "idle";
   eraseSourceBlob = null;
   eraseSourcePath.value = "";
   eraseHistory.value = [];
   eraseHistoryIndex.value = -1;
   eraseBlobs.value = [];
-  drawing = false;
-  lastPt = null;
-  clearBrush();
+  lassoPoints = [];
+  closedLassoPoints = [];
+  lassoPointerId = null;
+  clearLassoCanvas();
 }
 
-async function applyErase() {
-  const canvas = brushCanvasRef.value;
-  if (!canvas || !brushCtx || !eraseSourceBlob) {
-    $feedback.message.warning("无法擦除：缺少底图");
-    return;
-  }
-  if (!hasBrushStroke.value) {
-    $feedback.message.warning("请先用画笔涂抹要擦除的区域");
-    return;
-  }
-  eraseBusy.value = true;
-  $feedback.loading("擦除中…");
-  try {
-    const hostMask = brushCtx.getImageData(0, 0, canvas.width, canvas.height);
-    // 连续擦：以上一次结果为底图
-    let source = eraseSourceBlob;
-    if (eraseHistoryIndex.value >= 0) {
-      const prev = eraseBlobs.value[eraseHistoryIndex.value];
-      if (prev) source = prev;
-    }
-    const engine = await getInpaintEngine();
-    const result = await engine.erase(source, hostMask, tip => $feedback.loading(tip));
-    const nextIndex = eraseHistoryIndex.value + 1;
-    eraseHistory.value = eraseHistory.value.slice(0, nextIndex);
-    eraseBlobs.value = eraseBlobs.value.slice(0, nextIndex);
-    eraseHistory.value.push(result.dataUrl);
-    eraseBlobs.value.push(result.blob);
-    eraseHistoryIndex.value = eraseHistory.value.length - 1;
-    clearBrush();
-    $feedback.message.success("已擦除");
-  } catch (e) {
-    $feedback.message.error(mapEraseErrorMessage(e));
-  } finally {
-    $feedback.closeLoading();
-    eraseBusy.value = false;
-  }
-}
+watch(eraseBusy, busy => {
+  if (busy) erasePanTool.value = false;
+});
 
 function undoErase() {
-  if (!canEraseUndo.value) return;
-  eraseHistoryIndex.value -= 1; // 可回到 -1（原图）
-  clearBrush();
+  if (!canEraseUndo.value || eraseBusy.value) return;
+  eraseHistoryIndex.value -= 1;
+  resetLassoStroke();
 }
 
 function redoErase() {
-  if (!canEraseRedo.value) return;
+  if (!canEraseRedo.value || eraseBusy.value) return;
   eraseHistoryIndex.value += 1;
-  clearBrush();
+  resetLassoStroke();
 }
 
 async function saveErase() {
-  if (!canEraseSave.value || !eraseSourcePath.value) return;
+  if (!canEraseSave.value || !eraseSourcePath.value || eraseBusy.value) return;
   const blob = eraseBlobs.value[eraseHistoryIndex.value];
   if (!blob) return;
-  eraseBusy.value = true;
   $feedback.loading("保存中…");
   try {
     const buf = new Uint8Array(await blob.arrayBuffer());
@@ -457,7 +578,6 @@ async function saveErase() {
     $feedback.message.error(e instanceof Error ? e.message : "保存失败");
   } finally {
     $feedback.closeLoading();
-    eraseBusy.value = false;
   }
 }
 
@@ -467,6 +587,16 @@ function onKeydown(e: KeyboardEvent) {
       e.preventDefault();
       e.stopPropagation();
       if (eraseMode.value) {
+        // 拖圈中：只取消本圈；否则退出擦除态
+        if (lassoPhase.value === "drawing") {
+          resetLassoStroke();
+          return;
+        }
+        if (lassoPhase.value === "idle") {
+          exitEraseMode();
+          return;
+        }
+        // closing/inferring：整段退出并丢弃过期结果
         exitEraseMode();
         return;
       }
@@ -476,7 +606,7 @@ function onKeydown(e: KeyboardEvent) {
     case "ArrowRight":
     case "ArrowUp":
     case "ArrowDown":
-      // 擦除态或已放大：方向键平移，不切图
+      // 擦除态不切图；非擦除且已放大时方向键交给缩放层平移
       if (eraseMode.value || previewZoomRef.value?.canPan) return;
       if (e.key === "ArrowLeft" && canPrev.value) prev();
       if (e.key === "ArrowRight" && canNext.value) next();
@@ -487,7 +617,12 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 useResizeObserver(eraseWrapRef, () => {
-  if (eraseMode.value) syncBrushCanvasSize();
+  if (eraseMode.value) syncLassoCanvasSize();
+});
+
+onBeforeUnmount(() => {
+  eraseGeneration += 1;
+  stopLassoAnim();
 });
 
 useEventListener(window, "keydown", onKeydown, { capture: true });
@@ -508,16 +643,13 @@ onMounted(() => {
           <!-- 右侧红框：擦除态操作栏；平时显示入口 -->
           <MediaEraseToolbar
             v-if="eraseMode"
-            v-model:brush-size="brushSize"
-            :has-brush-stroke="hasBrushStroke"
+            v-model:pan-tool="erasePanTool"
             :can-undo="canEraseUndo"
             :can-redo="canEraseRedo"
             :can-save="canEraseSave"
             :busy="eraseBusy"
-            @clear="clearBrush"
             @undo="undoErase"
             @redo="redoErase"
-            @apply="applyErase"
             @save="saveErase"
             @cancel="exitEraseMode"
           />
@@ -572,11 +704,13 @@ onMounted(() => {
           :reset-key="current?.file.path"
           :toolbar-target="zoomToolbarRef"
           :erase-mode="eraseMode"
+          :erase-pan-tool="erasePanTool"
+          :lock-transform="lockZoomTransform"
         >
           <template v-if="current">
             <a-result v-if="loadFailed" status="error" title="无法加载该文件" :sub-title="current.file.name" class="viewer-result" />
 
-            <!-- 普通图，或实况进入擦除态时只展示静帧叠笔刷 -->
+            <!-- 普通图，或实况进入擦除态时只展示静帧叠套索层 -->
             <div
               v-else-if="current.file.kind === 'image' || (eraseMode && current.file.kind === 'livephoto')"
               ref="eraseWrapRef"
@@ -604,12 +738,13 @@ onMounted(() => {
               />
               <canvas
                 v-show="eraseMode"
-                ref="brushCanvasRef"
-                class="erase-brush"
-                @pointerdown="onBrushDown"
-                @pointermove="onBrushMove"
-                @pointerup="onBrushUp"
-                @pointercancel="onBrushUp"
+                ref="lassoCanvasRef"
+                class="erase-lasso"
+                :class="{ 'is-pan-tool': erasePanTool }"
+                @pointerdown="onLassoDown"
+                @pointermove="onLassoMove"
+                @pointerup="onLassoUp"
+                @pointercancel="onLassoCancel"
               />
             </div>
 
@@ -762,14 +897,20 @@ onMounted(() => {
   }
 }
 
-.erase-brush {
+.erase-lasso {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   touch-action: none;
-  /* 与 MediaPreviewZoom 擦除态一致：橡皮头尖端为热点 */
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23f5f5f5' stroke='%231f1f1f' stroke-width='1.2' d='M14.12 3.88a2 2 0 0 1 2.83 0l3.17 3.17a2 2 0 0 1 0 2.83L11.3 18.7H5.3v-6l8.82-8.82z'/%3E%3Cpath fill='%23ff7875' stroke='%231f1f1f' stroke-width='1.2' d='M5.3 12.7v6h6l2.12-2.12-3.88-3.88z'/%3E%3Cpath stroke='%231f1f1f' stroke-width='1.5' stroke-linecap='round' d='M3.5 20.5h12'/%3E%3C/svg%3E") 5 20, cell;
+  /* 笔杆约蚂蚁线(1.5)的 2.5 倍宽；热点在左下笔尖 */
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath d='M4 16.5 L15.5 4' stroke='%231f1f1f' stroke-width='4.2' stroke-linecap='round'/%3E%3Cpath d='M4 16.5 L15.5 4' stroke='%23f5f5f5' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='4' cy='16.5' r='2' fill='%23ff7875' stroke='%231f1f1f' stroke-width='0.7'/%3E%3C/svg%3E") 4 17, crosshair;
+
+  /* 抓手开启：事件穿透到缩放层拖动画布 */
+  &.is-pan-tool {
+    pointer-events: none;
+    cursor: grab;
+  }
 }
 .viewer-content {
   width: calc(100vw - 2 * var(--viewer-side-gutter));

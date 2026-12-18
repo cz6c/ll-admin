@@ -1,0 +1,62 @@
+@use "./transition.scss";
+@use "./antd.scss";
+@use "./layout.scss";
+
+/* 灰色模式 */
+.html-grey {
+  filter: grayscale(100%);
+}
+
+/* 色弱模式 */
+.html-weakness {
+  filter: invert(80%);
+}
+
+/*
+ * 按下反馈：pointer-down 即缩放（Apple Response）
+ */
+.ant-btn:not(:disabled):active {
+  transform: scale(0.97);
+  transition: transform var(--dur-press) var(--ease-out);
+}
+
+.navbar .tool.icon:active {
+  transform: scale(0.97);
+  transition: transform var(--dur-press) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ant-btn:not(:disabled):active,
+  .navbar .tool.icon:active {
+    transform: none;
+    transition: none;
+  }
+}
+
+.cz-card {
+  border-radius: 8px;
+  background-color: var(--bg-color);
+  padding: 16px;
+}
+
+.main-container {
+  .app-page {
+    margin: 12px;
+    box-sizing: border-box;
+    height: calc(
+      100vh - var(--cs-shell-bar-height) - var(--layout-navbar-height) - var(--layout-page-margin-y)
+    );
+    &.auto-height {
+      height: auto;
+    }
+  }
+
+  &.hasTagsView {
+    .app-page {
+      height: calc(
+        100vh - var(--cs-shell-bar-height) - var(--layout-navbar-height) - var(--layout-tags-height) -
+          var(--layout-page-margin-y)
+      );
+    }
+  }
+}

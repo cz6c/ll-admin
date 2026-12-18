@@ -1,5 +1,4 @@
 import { RouterEnum } from "@/router";
-import { isCsPublicPath, sanitizePostLoginRedirect } from "@/router/csPublic";
 import { useAuthStore } from "@/store/modules/auth";
 import { usePermissionStore } from "@/store/modules/permission";
 import { getToken } from "@/utils/auth";
@@ -18,19 +17,13 @@ function setupPermissionGuard(router: Router) {
 
   // Vue Router 4：用 return 导航，不要同时声明 next 参数（否则 return false 会触发 “next never called”）
   router.beforeEach(async to => {
-    // 应用设置为 CS 本机工具：不校验登录 / 服务端菜单权限
-    if (isCsPublicPath(to.path)) {
-      return true;
-    }
-
     const authStore = useAuthStore();
     const data = getToken();
 
     // 验证token
     if (data?.token) {
       if (to.name === RouterEnum.BASE_LOGIN_NAME) {
-        const raw = to.query?.redirect ? decodeURIComponent(to.query.redirect as string) : "/";
-        const path = sanitizePostLoginRedirect(raw);
+        const path = to.query?.redirect ? decodeURIComponent(to.query.redirect as string) : "/";
         return { path };
       }
       // 验证用户权限

@@ -17,17 +17,17 @@ export type FeedbackConfirmOptions = {
   okType?: "primary" | "danger" | "default";
   /**
    * 确认按钮冷却毫秒；期间禁用并显示倒计时文案
-   * @note 用于不可轻易撤销的删云等操作
+   * @note 用于不可轻易撤销的删除类操作
    */
   cooldownMs?: number;
   /**
-   * 叠层；须高于调用方遮罩。相册灯箱为 1500（低于 ToolsBar 2000），确认用 1800
+   * 叠层；须高于调用方遮罩
    * @note 省略则用 antd Modal 默认（1000）
    */
   zIndex?: number;
   /**
    * 传给 Modal.confirm 的 wrapClassName
-   * @note 盖在全屏灯箱上时配合 `feedback-confirm-fullscreen`，遮罩铺满视口（见 antd.scss）
+   * @note 盖在全屏层上时配合 `feedback-confirm-fullscreen`，遮罩铺满视口（见 antd.scss）
    */
   wrapClassName?: string;
 };

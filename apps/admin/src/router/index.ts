@@ -2,9 +2,7 @@ import { createRouter, createWebHistory, createWebHashHistory } from "vue-router
 import type { RouteRecordRaw, RouterHistory } from "vue-router";
 import type { App } from "vue";
 import type { AppRouteRecordRaw } from "#/utils";
-import { albumConstantRoutes } from "@/router/album";
 import { staticRoutes } from "@/router/staticRoutes";
-import { isTauri } from "@/utils/tauri";
 
 export const Layout = () => import("@/layout/index.vue");
 export const IFrame = () => import("@/layout/iframe/index.vue");
@@ -74,8 +72,6 @@ const routesList: AppRouteRecordRaw[] = [
       }
     ]
   },
-  // CS 本地相册（含 iCloud 同步）：静态路由、免登录；入口在 CsToolsBar
-  ...(isTauri() ? albumConstantRoutes : []),
   // 菜单外静态页（个人中心等）：登录即可访问，不进侧栏、不进 sys_menu
   ...staticRoutes,
   {

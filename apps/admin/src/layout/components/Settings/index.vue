@@ -1,8 +1,5 @@
 <template>
-  <!--
-    材质：半透明 + blur；reduced-transparency 时在全局样式回退为实底
-    CS 下高度/顶距由 antd.scss 扣 --cs-shell-bar-height，不靠抬 z-index 盖顶栏
-  -->
+  <!-- 材质：半透明 + blur；reduced-transparency 时在全局样式回退为实底 -->
   <a-drawer
     v-model:open="showSettings"
     root-class-name="settings-drawer"

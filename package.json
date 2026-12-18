@@ -14,6 +14,7 @@
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "dev:server": "pnpm --filter @apps/server start:dev",
     "dev:admin": "pnpm --filter @apps/admin dev",
+    "dev:album": "pnpm --filter @apps/album dev",
     "dev:docs": "pnpm --dir ./apps/docs dev",
     "dev:uni": "pnpm --filter @apps/uni dev:h5",
     "dev:uni:mp": "pnpm --filter @apps/uni dev:mp-weixin",

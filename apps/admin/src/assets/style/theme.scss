@@ -82,12 +82,6 @@ $--font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Lib
   --color-overlay-hover: rgba(255, 255, 255, 0.08);
   --color-overlay-active: rgba(255, 255, 255, 0.12);
 
-  /* —— CS 顶栏 —— */
-  --cs-bar-bg: #1f2329;
-  --cs-bar-border: rgba(255, 255, 255, 0.08);
-  --cs-win-close: #e81123;
-  --cs-win-close-hover: #c50f1f;
-
   /* 扫码等必须浅底的表面（与主题无关） */
   --color-bg-spotlight-light: #ffffff;
 
@@ -120,20 +114,5 @@ $--font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Lib
   --layout-navbar-height: 50px;
   --layout-tags-height: 38px;
   --layout-page-margin-y: 24px;
-  --cs-tools-bar-height: 34px;
   --cs-shell-bar-height: 0px;
-}
-
-html.cs-shell {
-  --cs-shell-bar-height: var(--cs-tools-bar-height);
-  overflow: hidden;
-
-  body,
-  #app {
-    overflow: hidden;
-  }
-
-  #app {
-    min-width: 0;
-  }
 }

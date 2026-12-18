@@ -15,10 +15,8 @@ import IconifyIcon from "./IconifyIcon/index.vue";
 import IconSelect from "./IconSelect/index.vue";
 import Image from "./Image/index.vue";
 import ImportTemp from "./ImportTemp/index.vue";
-import SettingsModal from "./SettingsModal/index.vue";
 import ToolButton from "./ToolButtons/ToolButton.vue";
 import ToolButtons from "./ToolButtons/index.vue";
-import ToolsBar from "./ToolsBar/index.vue";
 import UploadImg from "./Upload/UploadImg.vue";
 import UploadImgs from "./Upload/UploadImgs.vue";
 import WangEditor from "./WangEditor/index.vue";
@@ -36,10 +34,8 @@ const ccComponents: Record<string, Component> = {
   CcIconSelect: IconSelect,
   CcImage: Image,
   CcImportTemp: ImportTemp,
-  CcSettingsModal: SettingsModal,
   CcToolButton: ToolButton,
   CcToolButtons: ToolButtons,
-  CcToolsBar: ToolsBar,
   CcUploadImg: UploadImg,
   CcUploadImgs: UploadImgs,
   CcWangEditor: WangEditor

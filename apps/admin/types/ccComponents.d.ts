@@ -19,10 +19,8 @@ declare module "vue" {
     CcIconSelect: typeof import("../src/components/IconSelect/index.vue")["default"];
     CcImage: typeof import("../src/components/Image/index.vue")["default"];
     CcImportTemp: typeof import("../src/components/ImportTemp/index.vue")["default"];
-    CcSettingsModal: typeof import("../src/components/SettingsModal/index.vue")["default"];
     CcToolButton: typeof import("../src/components/ToolButtons/ToolButton.vue")["default"];
     CcToolButtons: typeof import("../src/components/ToolButtons/index.vue")["default"];
-    CcToolsBar: typeof import("../src/components/ToolsBar/index.vue")["default"];
     CcUploadImg: typeof import("../src/components/Upload/UploadImg.vue")["default"];
     CcUploadImgs: typeof import("../src/components/Upload/UploadImgs.vue")["default"];
     CcWangEditor: typeof import("../src/components/WangEditor/index.vue")["default"];

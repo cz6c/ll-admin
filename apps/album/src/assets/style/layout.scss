@@ -1,0 +1,161 @@
+@use "./mixin.scss" as *;
+
+#app {
+  width: 100%;
+  height: 100%;
+  min-width: 1228px;
+
+  .app-wrapper {
+    @include clearfix;
+    position: relative;
+    height: 100%;
+    width: 100%;
+    background: var(--fill-color);
+
+    .drawer-bg {
+      /* 半透明遮罩 + 轻 blur；比纯黑实底更像浮层材质 */
+      background: var(--color-bg-mask);
+      backdrop-filter: blur(8px) saturate(120%);
+      -webkit-backdrop-filter: blur(8px) saturate(120%);
+      opacity: 1;
+      width: 100%;
+      top: 0;
+      height: 100%;
+      position: absolute;
+      /* 低于侧栏，遮主内容；高于侧栏会挡住移动端抽屉菜单 */
+      z-index: 99;
+    }
+  }
+  .sidebar-container {
+    -webkit-transition: width var(--dur-panel) var(--ease-out);
+    transition: width var(--dur-panel) var(--ease-out);
+    width: 200px !important;
+    background-color: var(--bg-color);
+    height: 100%;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    /* ant Modal/Drawer 默认 zIndex=1000，侧栏必须低于此，否则弹窗遮罩盖不住侧栏 */
+    z-index: 100;
+    overflow: hidden;
+    border-right: 1px solid var(--border-color);
+
+    .scrollbar-wrapper {
+      overflow-x: hidden !important;
+      height: 100%;
+      overflow-y: auto;
+    }
+
+    /* 菜单外观交给 ant-design-vue Menu 默认样式，仅去掉侧栏内边框 */
+    .ant-menu {
+      border-inline-end: none !important;
+      height: 100%;
+      background: transparent !important;
+    }
+  }
+  .main-container {
+    height: 100%;
+    transition: margin-left var(--dur-panel) var(--ease-out);
+    margin-left: 200px;
+    position: relative;
+
+    > header,
+    .layout-header {
+      height: var(--layout-navbar-height);
+      padding: 0 16px;
+      background-color: var(--bg-color);
+      border-bottom: 1px solid var(--border-color);
+    }
+    .app-main {
+      /* 扣 CS 顶栏 + navbar，与 .app-page 同源变量 */
+      min-height: calc(100vh - var(--cs-shell-bar-height) - var(--layout-navbar-height));
+      width: 100%;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .app-main-scroll {
+      height: 100%;
+      overflow: auto;
+    }
+
+    &.hasTagsView {
+      .app-main {
+        min-height: calc(
+          100vh - var(--cs-shell-bar-height) - var(--layout-navbar-height) - var(--layout-tags-height)
+        );
+      }
+    }
+  }
+
+  // 收起：容器 66px；菜单项样式沿用 ant Menu，仅让菜单铺满容器宽
+  .collapseSidebar {
+    .sidebar-container {
+      width: 66px !important;
+
+      .ant-menu-inline-collapsed {
+        width: 100% !important;
+      }
+    }
+
+    .main-container {
+      margin-left: 66px;
+    }
+  }
+
+  // mobile responsive
+  .mobile {
+    &.collapseSidebar {
+      .main-container {
+        margin-left: 0;
+      }
+      .sidebar-container {
+        pointer-events: none;
+        transition-duration: var(--dur-panel);
+        transform: translate3d(-200px, 0, 0);
+      }
+    }
+  }
+}
+
+/**
+ * CS 顶栏在 flex 流中占高，侧栏原为 viewport fixed + top:0，会被顶栏盖住。
+ * 改为相对 .app-wrapper 绝对定位，自然落在顶栏下方的内容区内。
+ */
+#app:has(.app-root.is-cs) {
+  .app-wrapper {
+    .sidebar-container {
+      position: absolute;
+      top: 0 !important;
+      bottom: 0;
+      height: auto !important;
+    }
+  }
+}
+
+html.cs-shell {
+  #app {
+    .app-wrapper {
+      .sidebar-container {
+        position: absolute;
+        top: 0 !important;
+        bottom: 0;
+        height: auto !important;
+      }
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app {
+    .sidebar-container,
+    .main-container {
+      transition: none !important;
+    }
+
+    .mobile.collapseSidebar .sidebar-container {
+      transition: none !important;
+    }
+  }
+}

@@ -7,7 +7,7 @@
 import { useDraggable } from "@vueuse/core";
 import type { CSSProperties, Ref } from "vue";
 
-/** 读取 CS 顶栏高度，拖拽时不进入顶栏区域 */
+/** 读取壳层顶栏高度（Web 恒为 0），拖拽时不进入顶栏区域 */
 function readCsShellBarHeight(): number {
   if (typeof document === "undefined") return 0;
   return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--cs-shell-bar-height")) || 0;

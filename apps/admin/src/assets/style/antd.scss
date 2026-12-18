@@ -58,58 +58,6 @@
   -webkit-backdrop-filter: blur(4px);
 }
 
-/*
- * CS 顶栏常驻且 z-index 更高（ToolsBar=2000）：
- * 全局浮层/遮罩勿盖住顶栏；全屏类扣高度，贴顶类加 top 偏移。
- * Web 下 --cs-shell-bar-height 为 0，规则无副作用。
- */
-html.cs-shell {
-  /* 全屏遮罩类：Drawer / Modal / Image 预览 */
-  .ant-drawer .ant-drawer-mask,
-  .ant-drawer .ant-drawer-content-wrapper,
-  .ant-modal-root .ant-modal-mask,
-  .ant-modal-root .ant-modal-wrap,
-  .ant-image-preview-root .ant-image-preview-mask,
-  .ant-image-preview-root .ant-image-preview-wrap {
-    top: var(--cs-shell-bar-height) !important;
-    height: calc(100% - var(--cs-shell-bar-height)) !important;
-  }
-
-  /*
-   * 盖住 ToolsBar 的全屏层才需要本类（遮罩铺满视口）。
-   * 相册灯箱已扣 --cs-shell-bar-height 且 z-index < ToolsBar，删除确认不再使用。
-   */
-  .ant-modal-root:has(.ant-modal-wrap.feedback-confirm-fullscreen) .ant-modal-mask,
-  .ant-modal-root .ant-modal-wrap.feedback-confirm-fullscreen {
-    top: 0 !important;
-    height: 100% !important;
-  }
-
-  /* 贴顶提示：message 默认 top 8px，notification 默认 24px */
-  .ant-message {
-    top: calc(var(--cs-shell-bar-height) + 8px) !important;
-  }
-
-  .ant-notification {
-    &.ant-notification-top,
-    &.ant-notification-topLeft,
-    &.ant-notification-topRight {
-      top: calc(var(--cs-shell-bar-height) + 24px) !important;
-    }
-  }
-
-  /* 进度条贴在壳顶栏之下，避免被标题栏挡住 */
-  #nprogress .bar {
-    top: var(--cs-shell-bar-height) !important;
-  }
-
-  /* VXE 表格工具栏「放大」：fixed 全屏，须下移避开 ToolsBar */
-  .vxe-grid.is--maximize {
-    top: var(--cs-shell-bar-height) !important;
-    height: calc(100% - var(--cs-shell-bar-height)) !important;
-  }
-}
-
 @media (prefers-reduced-transparency: reduce) {
   .settings-drawer.ant-drawer .ant-drawer-content {
     background: var(--bg-color) !important;

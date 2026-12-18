@@ -68,7 +68,7 @@
       border-bottom: 1px solid var(--border-color);
     }
     .app-main {
-      /* 扣 CS 顶栏 + navbar，与 .app-page 同源变量 */
+      /* 扣壳层顶距（Web 为 0）+ navbar，与 .app-page 同源变量 */
       min-height: calc(100vh - var(--cs-shell-bar-height) - var(--layout-navbar-height));
       width: 100%;
       position: relative;
@@ -120,33 +120,9 @@
 }
 
 /**
- * CS 顶栏在 flex 流中占高，侧栏原为 viewport fixed + top:0，会被顶栏盖住。
+ * 壳层顶栏在 flex 流中占高，侧栏原为 viewport fixed + top:0，会被顶栏盖住。
  * 改为相对 .app-wrapper 绝对定位，自然落在顶栏下方的内容区内。
  */
-#app:has(.app-root.is-cs) {
-  .app-wrapper {
-    .sidebar-container {
-      position: absolute;
-      top: 0 !important;
-      bottom: 0;
-      height: auto !important;
-    }
-  }
-}
-
-html.cs-shell {
-  #app {
-    .app-wrapper {
-      .sidebar-container {
-        position: absolute;
-        top: 0 !important;
-        bottom: 0;
-        height: auto !important;
-      }
-    }
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   #app {
     .sidebar-container,

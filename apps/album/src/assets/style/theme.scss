@@ -1,0 +1,135 @@
+/**
+ * @apps/admin 全局颜色 / 字族 / 运动 token（单一事实源）
+ *
+ * 对齐 Ant Design 5 `darkAlgorithm` 中性派生（seed: colorBgBase=#000, colorTextBase=#fff）：
+ * 字色 alpha 0.85/0.65/0.45/0.25；面色 #000 / #141414 / #1f1f1f；边框 #424242 / #303030。
+ * 功能色取 dark map（非浅色盘原色）；主色 seed 仍为 #1688ff，运行时由 darkAlgorithm 派生后写入 CSS。
+ *
+ * 用法：antd 组件走 ConfigProvider；业务 SCSS/Uno 用 `--color-*`；改主题只动本文件 + `utils/theme.ts`。
+ */
+/* 主色 seed（与 uni --wot-primary-6 对齐；暗黑 map 由算法派生） */
+$--color-primary-seed: #1688ff;
+/* darkAlgorithm map（seed=#1688ff 时）——静态默认，运行时 handleThemeStyle 会覆盖 */
+$--color-primary: #1677dc;
+$--bg-color: #141414; /* colorBgContainer */
+$--fill-color: #000000; /* colorBgLayout */
+$--border-color: #424242; /* colorBorder */
+
+/** 正文色阶：darkAlgorithm 白字 alpha */
+$--color-text: rgba(255, 255, 255, 0.85);
+$--color-text-secondary: rgba(255, 255, 255, 0.65);
+$--color-text-tertiary: rgba(255, 255, 255, 0.45);
+$--color-text-disabled: rgba(255, 255, 255, 0.25);
+
+/** 功能色：darkAlgorithm map（非浅色 #52c41a 等） */
+$--color-success: #49aa19;
+$--color-warning: #d89614;
+$--color-error: #dc4446;
+$--color-info: #1677dc;
+
+/**
+ * 正文字体：Ant Design 5 系统栈 + 中文兜底（PingFang / 微软雅黑）
+ * 等宽：代码块专用；页面禁止再写死另一套 font-family
+ */
+$--font-family:
+  -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans",
+  "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", sans-serif, "Apple Color Emoji",
+  "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+$--font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+  "Courier New", monospace;
+
+:root {
+  /* —— 品牌 / 中性面（antd dark map） —— */
+  --color-primary: #{$--color-primary};
+  --color-primary-bg: #111c2c;
+  --bg-color: #{$--bg-color};
+  --fill-color: #{$--fill-color};
+  --border-color: #{$--border-color};
+  --color-text: #{$--color-text};
+  --color-text-secondary: #{$--color-text-secondary};
+  --color-text-tertiary: #{$--color-text-tertiary};
+  --color-text-disabled: #{$--color-text-disabled};
+  --color-text-placeholder: #{$--color-text-disabled};
+  --color-text-light-solid: #ffffff;
+
+  --color-bg-container: #141414;
+  --color-bg-elevated: #1f1f1f;
+  --color-bg-layout: #000000;
+  --bg-color-secondary: rgba(255, 255, 255, 0.08);
+  --color-fill: rgba(255, 255, 255, 0.18);
+  --color-fill-secondary: rgba(255, 255, 255, 0.12);
+  --color-fill-tertiary: rgba(255, 255, 255, 0.08);
+  --color-fill-quaternary: rgba(255, 255, 255, 0.04);
+  --color-border-secondary: #303030;
+
+  /* —— 功能色（dark map） —— */
+  --color-success: #{$--color-success};
+  --color-success-bg: #162312;
+  --color-success-text: #6abe39;
+  --color-warning: #{$--color-warning};
+  --color-warning-bg: #2b2111;
+  --color-warning-text: #e8b339;
+  --color-error: #{$--color-error};
+  --color-error-bg: #2c1618;
+  --color-error-text: #e86e6b;
+  --color-info: #{$--color-info};
+  --color-info-bg: #111c2c;
+
+  /* —— 遮罩 / 浮层 —— */
+  --color-bg-mask: rgba(0, 0, 0, 0.45);
+  --color-bg-mask-strong: rgba(0, 0, 0, 0.72);
+  --color-bg-spotlight: #424242;
+  --color-overlay-hover: rgba(255, 255, 255, 0.08);
+  --color-overlay-active: rgba(255, 255, 255, 0.12);
+
+  /* —— CS 顶栏 —— */
+  --cs-bar-bg: #1f2329;
+  --cs-bar-border: rgba(255, 255, 255, 0.08);
+  --cs-win-close: #e81123;
+  --cs-win-close-hover: #c50f1f;
+
+  /* 扫码等必须浅底的表面（与主题无关） */
+  --color-bg-spotlight-light: #ffffff;
+
+  --font-family: #{$--font-family};
+  --font-family-mono: #{$--font-family-mono};
+
+  /* Ant Design 桥接 */
+  --ant-color-primary: var(--color-primary);
+  --ant-color-success: var(--color-success);
+  --ant-color-warning: var(--color-warning);
+  --ant-color-error: var(--color-error);
+  --ant-color-info: var(--color-info);
+  --ant-color-text: var(--color-text);
+  --ant-color-text-secondary: var(--color-text-secondary);
+  --ant-color-text-tertiary: var(--color-text-tertiary);
+  --ant-color-text-disabled: var(--color-text-disabled);
+  --ant-color-bg-container: var(--color-bg-container);
+  --ant-color-bg-layout: var(--color-bg-layout);
+  --ant-color-border: var(--border-color);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --dur-press: 140ms;
+  --dur-fade: 180ms;
+  --dur-panel: 220ms;
+
+  --layout-navbar-height: 50px;
+  --layout-tags-height: 38px;
+  --layout-page-margin-y: 24px;
+  --cs-tools-bar-height: 34px;
+  --cs-shell-bar-height: 0px;
+}
+
+html.cs-shell {
+  --cs-shell-bar-height: var(--cs-tools-bar-height);
+  overflow: hidden;
+
+  body,
+  #app {
+    overflow: hidden;
+  }
+
+  #app {
+    min-width: 0;
+  }
+}

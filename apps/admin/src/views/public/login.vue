@@ -9,7 +9,6 @@ import $feedback from "@/utils/feedback";
 import { getPlatFormUUID } from "@/utils/auth";
 import LoginSvgCom from "@/assets/svg/login.svg?component";
 import { RouterEnum } from "@/router";
-import { sanitizePostLoginRedirect } from "@/router/csPublic";
 import { usePermissionStore } from "@/store/modules/permission";
 
 defineOptions({
@@ -65,9 +64,7 @@ async function handleLogin() {
     usePermissionStore()
       .initRouter()
       .then(router => {
-        const raw = route.query?.redirect ? decodeURIComponent(route.query.redirect as string) : "/";
-        // 登录回跳忽略 CS 本机工具页（免登录，不应抢后台落地页）
-        const path = sanitizePostLoginRedirect(raw);
+        const path = route.query?.redirect ? decodeURIComponent(route.query.redirect as string) : "/";
         router.push({ path });
       });
     loading.value = false;

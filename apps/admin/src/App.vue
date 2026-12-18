@@ -1,8 +1,6 @@
 <template>
   <a-config-provider :locale="zhCN" :theme="antdTheme">
-    <div class="app-root" :class="{ 'is-cs': isCs }">
-      <CcToolsBar v-if="isCs" />
-      <CcSettingsModal v-if="isCs" />
+    <div class="app-root">
       <div class="app-body">
         <router-view />
       </div>
@@ -13,13 +11,9 @@
 <script setup lang="ts">
 import { theme } from "ant-design-vue";
 import zhCN from "ant-design-vue/es/locale/zh_CN";
-import { message, notification } from "ant-design-vue";
 import dayjs from "dayjs";
 import "dayjs/locale/zh-cn";
-import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
-import { useIcloudSyncBackgroundNotify } from "@/views/album/icloudSync/useIcloudSyncBackgroundAlert";
 import { useSettingsStore } from "@/store/modules/settings";
-import { isTauri, ensureCsWindowMinInnerSize } from "@/utils/tauri";
 import { FONT_FAMILY, COLOR_PRIMARY, handleThemeStyle } from "@/utils/theme";
 
 dayjs.locale("zh-cn");
@@ -28,12 +22,7 @@ defineOptions({
   name: "App"
 });
 
-const router = useRouter();
-const isCs = isTauri();
 const settingsStore = useSettingsStore();
-const { open: openCsSettings } = useCsSettingsModal();
-
-useIcloudSyncBackgroundNotify();
 
 /** 启动即按 seed 同步 dark map → CSS，避免仅改设置时才写入 */
 handleThemeStyle(settingsStore.theme || COLOR_PRIMARY);
@@ -51,61 +40,11 @@ const antdTheme = computed(() => ({
     fontFamily: FONT_FAMILY
   }
 }));
-
-/** 托盘等壳层事件 → 主窗内路由（不新开窗口） */
-function resolveAppNavigate(raw: string): string {
-  switch (raw) {
-    case "app-settings":
-      return "__open_cs_settings__";
-    case "admin":
-      return "/index";
-    case "album":
-      return "/album/gallery";
-    default:
-      return raw.startsWith("/") ? raw : "/index";
-  }
-}
-
-/**
- * CS 顶栏占位：message/notification 用 inline top，需与 --cs-shell-bar-height 对齐
- * （全屏遮罩类偏移见 antd.scss）
- */
-function syncCsOverlayOffset() {
-  const barH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--cs-shell-bar-height")) || 34;
-  message.config({ top: barH + 8 });
-  notification.config({ top: barH + 24 });
-}
-
-onMounted(async () => {
-  if (!isCs) return;
-  document.documentElement.classList.add("cs-shell");
-  syncCsOverlayOffset();
-  // 先卡客户区下限，再挂导航监听，避免启动瞬间可缩到外框 min 以下
-  await ensureCsWindowMinInnerSize();
-  const { listen } = await import("@tauri-apps/api/event");
-  listen<string>("app:navigate", event => {
-    const target = resolveAppNavigate(String(event.payload || "admin"));
-    if (target === "__open_cs_settings__") {
-      openCsSettings();
-      return;
-    }
-    router.push(target);
-  });
-});
-
-onBeforeUnmount(() => {
-  document.documentElement.classList.remove("cs-shell");
-});
 </script>
 
 <style scoped lang="scss">
 .app-root {
   height: 100%;
-  &.is-cs {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
 }
 .app-body {
   position: relative;

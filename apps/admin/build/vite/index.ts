@@ -1,7 +1,7 @@
 /**
  * Vite 插件组装
  * 职责：统一注册 Vue/自动导入/UnoCSS/压缩等插件
- * 适用：admin Web（bs:*）与 Tauri CS（cs:*）共用
+ * 适用：admin Web（bs:*）
  */
 
 import type { PluginOption } from "vite";
@@ -16,7 +16,7 @@ import svgLoader from "vite-svg-loader";
 import Icons from "unplugin-icons/vite";
 
 /**
- * 组装 Vite plugins；压缩插件由 env.VITE_USE_COMPRESS 控制（Tauri CS 侧在 vite.config 强制关闭）
+ * 组装 Vite plugins；压缩插件由 env.VITE_USE_COMPRESS 控制
  */
 export function createVitePlugins(env: ViteEnv, isBuild: boolean) {
   const { VITE_USE_COMPRESS } = env;

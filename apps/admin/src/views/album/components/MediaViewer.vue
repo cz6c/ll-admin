@@ -3,7 +3,7 @@
   职责：图/视频/实况预览；Esc/方向键；缩放顶栏（静态图/Live）+ 信息/删除；底栏胶片条（含左右切）
   适用：album/index.vue（同步抽屉不提供灯箱）
   @note Teleport body；CS 下 top/高度扣 --cs-shell-bar-height，z-index 低于 ToolsBar(2000)；信息 Tooltip 介于灯箱与顶栏之间
-  @note 静态图与实况静帧支持套索圈选擦除（WebView MI-GAN）；松手即擦；另存 JPEG 副本不改原图/不动 MOV
+  @note 静态图与实况静帧：套索擦除（MI-GAN）与高清修复（超分）互斥；另存 `{stem}_copy_*.jpg` 不改原图/不动 MOV
 -->
 <script setup lang="ts">
 import LivePhotoPlayer from "./LivePhotoPlayer.vue";
@@ -11,10 +11,14 @@ import MediaEraseToolbar from "./MediaEraseToolbar.vue";
 import MediaPreviewZoom from "./MediaPreviewZoom.vue";
 import MediaViewerFilmstrip from "./MediaViewerFilmstrip.vue";
 import { useAlbumPlaybackSrc } from "@/composables/useAlbumPlayback";
-import { nudgeAlbumPlayback, saveAlbumErasedCopy } from "@/api/album";
+import { nudgeAlbumPlayback, saveAlbumCopy } from "@/api/album";
 import $feedback from "@/utils/feedback";
 import { getInpaintEngine } from "../erase/inpaintEngine";
 import { mapEraseErrorMessage } from "../erase/eraseErrors";
+import ImageCompareSlider from "../restore/ImageCompareSlider.vue";
+import PhotoRestorePanel from "../restore/PhotoRestorePanel.vue";
+import { getRestoreInferenceClient } from "../restore/restoreInferenceClient";
+import type { RestoreRunStats } from "../restore/restoreProtocol";
 import {
   appendLassoPoint,
   buildLassoMaskImageData,
@@ -104,6 +108,18 @@ const canShowEraseEntry = computed(() => {
   return inTauri && (kind === "image" || kind === "livephoto") && !loadFailed.value;
 });
 
+/** 高清修复入口：与擦除同条件，互斥 */
+const canShowRestoreEntry = computed(() => canShowEraseEntry.value);
+const restoreMode = ref(false);
+const restoreBusy = ref(false);
+const restoreSourcePath = ref("");
+const restoreSourceBlob = ref<Blob | null>(null);
+const restoreBeforeUrl = ref("");
+const restoreAfterUrl = ref("");
+const restoreResultBlob = ref<Blob | null>(null);
+const restoreStats = ref<RestoreRunStats | null>(null);
+const restoreHasPreview = computed(() => Boolean(restoreAfterUrl.value));
+
 const flatFiles = computed<FlatFile[]>(() => {
   const result: FlatFile[] = [];
   for (const group of props.groups) {
@@ -171,7 +187,19 @@ function goToIndex(index: number) {
 }
 
 function close() {
+  if (restoreMode.value) exitRestoreMode();
   emit("close", current.value?.file.path);
+}
+
+function revokeRestoreUrls() {
+  if (restoreBeforeUrl.value) {
+    URL.revokeObjectURL(restoreBeforeUrl.value);
+    restoreBeforeUrl.value = "";
+  }
+  if (restoreAfterUrl.value) {
+    URL.revokeObjectURL(restoreAfterUrl.value);
+    restoreAfterUrl.value = "";
+  }
 }
 
 function getMediaSrc(path: string): string {
@@ -268,10 +296,11 @@ function onMediaError() {
   loadFailed.value = true;
 }
 
-// 切换媒体时重置失败态；擦除中禁止切图
+// 切换媒体时重置失败态；编辑态退出
 watch(currentIndex, () => {
   loadFailed.value = false;
   if (eraseMode.value) exitEraseMode();
+  if (restoreMode.value) exitRestoreMode();
 });
 
 /**
@@ -503,10 +532,93 @@ function sleep(ms: number) {
   return new Promise<void>(resolve => setTimeout(resolve, ms));
 }
 
+async function enterRestoreMode() {
+  const file = current.value?.file;
+  if (!file || (file.kind !== "image" && file.kind !== "livephoto") || !inTauri) return;
+  if (eraseMode.value) exitEraseMode();
+  try {
+    const res = await fetch(imagePreviewSrc(file));
+    restoreSourceBlob.value = await res.blob();
+  } catch {
+    $feedback.message.error("无法读取原图");
+    return;
+  }
+  revokeRestoreUrls();
+  restoreSourcePath.value = file.path;
+  restoreResultBlob.value = null;
+  restoreStats.value = null;
+  restoreBeforeUrl.value = URL.createObjectURL(restoreSourceBlob.value);
+  restoreBusy.value = false;
+  restoreMode.value = true;
+  await nextTick();
+  previewZoomRef.value?.resetRotation?.();
+}
+
+function exitRestoreMode() {
+  // 关灯箱 / 退出修复态时中止 Worker（无单独取消键）
+  try {
+    getRestoreInferenceClient().abort();
+  } catch {
+    /* client 可能尚未创建 */
+  }
+  restoreBusy.value = false;
+  restoreMode.value = false;
+  restoreSourceBlob.value = null;
+  restoreSourcePath.value = "";
+  restoreResultBlob.value = null;
+  restoreStats.value = null;
+  revokeRestoreUrls();
+}
+
+function onRestoreComplete(payload: {
+  blob: Blob;
+  stats: RestoreRunStats;
+  width: number;
+  height: number;
+}) {
+  if (restoreAfterUrl.value) URL.revokeObjectURL(restoreAfterUrl.value);
+  restoreResultBlob.value = payload.blob;
+  restoreAfterUrl.value = URL.createObjectURL(payload.blob);
+  restoreStats.value = payload.stats;
+  if (payload.stats.ep === "wasm") {
+    $feedback.message.info("已用 CPU 完成修复（WebGPU 不可用或已回退）");
+  }
+}
+
+function onRestoreTip(message: string) {
+  $feedback.message.info(message);
+}
+
+async function saveRestore() {
+  if (!restoreSourcePath.value || !restoreResultBlob.value || restoreBusy.value) return;
+  $feedback.loading("保存中…");
+  try {
+    const buf = new Uint8Array(await restoreResultBlob.value.arrayBuffer());
+    const saved = await saveAlbumCopy(restoreSourcePath.value, buf);
+    $feedback.message.success("已另存副本");
+    exitRestoreMode();
+    emit("erasedSaved", saved);
+  } catch (e) {
+    $feedback.message.error(e instanceof Error ? e.message : "保存失败");
+  } finally {
+    $feedback.closeLoading();
+  }
+}
+
+function redoRestore() {
+  if (restoreAfterUrl.value) {
+    URL.revokeObjectURL(restoreAfterUrl.value);
+    restoreAfterUrl.value = "";
+  }
+  restoreResultBlob.value = null;
+  restoreStats.value = null;
+}
+
 async function enterEraseMode() {
   const file = current.value?.file;
   // 实况只擦静帧图（path / previewPath），不动配对 MOV
   if (!file || (file.kind !== "image" && file.kind !== "livephoto") || !inTauri) return;
+  if (restoreMode.value) exitRestoreMode();
   const src = imagePreviewSrc(file);
   try {
     const res = await fetch(src);
@@ -570,8 +682,8 @@ async function saveErase() {
   $feedback.loading("保存中…");
   try {
     const buf = new Uint8Array(await blob.arrayBuffer());
-    const saved = await saveAlbumErasedCopy(eraseSourcePath.value, buf);
-    $feedback.message.success("已另存擦除副本");
+    const saved = await saveAlbumCopy(eraseSourcePath.value, buf);
+    $feedback.message.success("已另存副本");
     exitEraseMode();
     emit("erasedSaved", saved);
   } catch (e) {
@@ -600,14 +712,18 @@ function onKeydown(e: KeyboardEvent) {
         exitEraseMode();
         return;
       }
+      if (restoreMode.value) {
+        exitRestoreMode();
+        return;
+      }
       close();
       break;
     case "ArrowLeft":
     case "ArrowRight":
     case "ArrowUp":
     case "ArrowDown":
-      // 擦除态不切图；非擦除且已放大时方向键交给缩放层平移
-      if (eraseMode.value || previewZoomRef.value?.canPan) return;
+      // 擦除/修复态不切图；非编辑且已放大时方向键交给缩放层平移
+      if (eraseMode.value || restoreMode.value || previewZoomRef.value?.canPan) return;
       if (e.key === "ArrowLeft" && canPrev.value) prev();
       if (e.key === "ArrowRight" && canNext.value) next();
       break;
@@ -623,6 +739,7 @@ useResizeObserver(eraseWrapRef, () => {
 onBeforeUnmount(() => {
   eraseGeneration += 1;
   stopLassoAnim();
+  if (restoreMode.value) exitRestoreMode();
 });
 
 useEventListener(window, "keydown", onKeydown, { capture: true });
@@ -653,6 +770,18 @@ onMounted(() => {
             @save="saveErase"
             @cancel="exitEraseMode"
           />
+          <PhotoRestorePanel
+            v-else-if="restoreMode"
+            :source-blob="restoreSourceBlob"
+            :busy="restoreBusy"
+            :has-preview="restoreHasPreview"
+            @update:busy="restoreBusy = $event"
+            @complete="onRestoreComplete"
+            @tip="onRestoreTip"
+            @save="saveRestore"
+            @redo="redoRestore"
+            @exit="exitRestoreMode"
+          />
           <div v-else class="viewer-top-toolbar__extra">
             <a-button
               v-if="canShowEraseEntry"
@@ -663,6 +792,17 @@ onMounted(() => {
             >
               <template #icon>
                 <CcIconifyIcon icon="ant-design:highlight-outlined" width="20" height="20" />
+              </template>
+            </a-button>
+            <a-button
+              v-if="canShowRestoreEntry"
+              type="text"
+              title="高清修复"
+              aria-label="高清修复"
+              @click="enterRestoreMode"
+            >
+              <template #icon>
+                <CcIconifyIcon icon="ant-design:expand-outlined" width="20" height="20" />
               </template>
             </a-button>
             <!-- Tooltip 默认约 1030，低于灯箱 1500；抬到 1900 仍低于 ToolsBar(2000)。勿挂 overlay 内（overflow:hidden 会裁切） -->
@@ -702,13 +842,32 @@ onMounted(() => {
           class="viewer-zoom-wrap"
           :active="true"
           :reset-key="current?.file.path"
-          :toolbar-target="zoomToolbarRef"
-          :erase-mode="eraseMode"
+          :toolbar-target="restoreMode ? null : zoomToolbarRef"
+          :erase-mode="eraseMode || restoreMode"
           :erase-pan-tool="erasePanTool"
-          :lock-transform="lockZoomTransform"
+          :lock-transform="lockZoomTransform || restoreBusy || restoreMode"
         >
           <template v-if="current">
             <a-result v-if="loadFailed" status="error" title="无法加载该文件" :sub-title="current.file.name" class="viewer-result" />
+
+            <!-- 高清修复对比预览 -->
+            <div
+              v-else-if="restoreMode && restoreBeforeUrl"
+              class="restore-media-wrap"
+            >
+              <ImageCompareSlider
+                v-if="restoreAfterUrl"
+                :before-src="restoreBeforeUrl"
+                :after-src="restoreAfterUrl"
+              />
+              <img
+                v-else
+                class="viewer-media viewer-img ant-image-img"
+                :src="restoreBeforeUrl"
+                alt=""
+                draggable="false"
+              />
+            </div>
 
             <!-- 普通图，或实况进入擦除态时只展示静帧叠套索层 -->
             <div
@@ -782,7 +941,7 @@ onMounted(() => {
       </div>
 
       <MediaViewerFilmstrip
-        v-if="flatFiles.length > 0 && !eraseMode"
+        v-if="flatFiles.length > 0 && !eraseMode && !restoreMode"
         :files="flatFiles"
         :current-index="currentIndex"
         :can-prev="canPrev"
@@ -883,7 +1042,8 @@ onMounted(() => {
   height: 100%;
 }
 
-.erase-media-wrap {
+.erase-media-wrap,
+.restore-media-wrap {
   position: relative;
   display: flex;
   align-items: center;

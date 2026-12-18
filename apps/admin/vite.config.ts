@@ -39,6 +39,8 @@ export default ({ command, mode }: ConfigEnv): UserConfigExport => {
         }
       ]
     },
+    // 确保 .wasm 按静态资源处理（不被当 JS 解析）
+    assetsInclude: ["**/*.wasm"],
     css: {
       preprocessorOptions: {
         scss: {
@@ -59,7 +61,16 @@ export default ({ command, mode }: ConfigEnv): UserConfigExport => {
       watch: {
         // 忽略 Rust 侧变更，避免 Vite 重启与 cargo 争抢
         ignored: ["**/src-tauri/**"]
-      }
+      },
+      // S3 定稿：dev 同步 COOP/COEP credentialless（Tauri headers 不覆盖 Vite devUrl）
+      ...(isTauri
+        ? {
+            headers: {
+              "Cross-Origin-Opener-Policy": "same-origin",
+              "Cross-Origin-Embedder-Policy": "credentialless"
+            }
+          }
+        : {})
     },
     envPrefix: ["VITE_", "TAURI_ENV_*"],
     plugins: createVitePlugins(
@@ -72,6 +83,8 @@ export default ({ command, mode }: ConfigEnv): UserConfigExport => {
     ),
     build: {
       minify: "terser",
+      // 避免把 10MB+ wasm 内联成 base64；同内容由 content hash 自然去重
+      assetsInlineLimit: 0,
       terserOptions: {
         compress: {
           //生产环境时移除console

@@ -6,7 +6,7 @@ mod content_hash;
 mod media_meta;
 pub(crate) mod db;
 mod duplicates;
-pub mod erase_save;
+pub mod copy_save;
 mod exif_write;
 pub(crate) mod ffmpeg;
 mod fs_delete;

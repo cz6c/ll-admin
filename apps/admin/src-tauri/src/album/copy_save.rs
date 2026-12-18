@@ -1,6 +1,6 @@
-//! 相册擦除结果另存副本
+//! 相册编辑结果另存副本
 //! 职责：将 JPEG 字节写入原图同目录、入库并生成缩略图
-//! 适用：灯箱擦除「保存」；不覆盖原图
+//! 适用：灯箱擦除 / 高清修复「保存」；不覆盖原图；文件名统一 `{stem}_copy_{ts}.jpg`
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -15,18 +15,18 @@ use super::thumbnail;
 use super::types::{MediaFile, MediaKind, ALBUM_CACHE_VERSION, ALBUM_THUMB_GENERATE_SIZE};
 use super::AlbumState;
 
-/// 擦除结果另存为同目录 JPEG 副本并入库
+/// 另存为同目录 JPEG 副本并入库（擦除 / 修复共用）
 /// @param source_path 原图绝对路径（须在相册根下）
-/// @param jpeg_bytes 擦除后的 JPEG 字节
+/// @param jpeg_bytes JPEG 字节
 #[tauri::command]
-pub async fn album_save_erased_copy(
+pub async fn album_save_copy(
   app: AppHandle,
   state: State<'_, Mutex<AlbumState>>,
   source_path: String,
   jpeg_bytes: Vec<u8>,
 ) -> Result<MediaFile, String> {
   if jpeg_bytes.is_empty() {
-    return Err("擦除结果为空".to_string());
+    return Err("另存内容为空".to_string());
   }
   let source_path = source_path.trim().to_string();
   if source_path.is_empty() {
@@ -48,11 +48,11 @@ pub async fn album_save_erased_copy(
       return Err("原图不存在".to_string());
     }
 
-    let dest = unique_erased_path(&src)?;
+    let dest = unique_copy_path(&src)?;
     if let Some(parent) = dest.parent() {
       std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
     }
-    std::fs::write(&dest, &jpeg_bytes).map_err(|e| format!("写入擦除副本失败: {e}"))?;
+    std::fs::write(&dest, &jpeg_bytes).map_err(|e| format!("写入副本失败: {e}"))?;
 
     let album_data_dir = album_dir(&app)?;
     let conn = db::open_db(&album_data_dir)?;
@@ -98,20 +98,21 @@ pub async fn album_save_erased_copy(
   Ok(file)
 }
 
-fn unique_erased_path(src: &Path) -> Result<PathBuf, String> {
+/// 同目录唯一副本名：`{stem}_copy_{unixSecs}.jpg`
+fn unique_copy_path(src: &Path) -> Result<PathBuf, String> {
   let parent = src.parent().ok_or_else(|| "无法解析原图目录".to_string())?;
   let stem = src
     .file_stem()
     .and_then(|s| s.to_str())
-    .unwrap_or("erased");
+    .unwrap_or("copy");
   let ts = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .map(|d| d.as_secs())
     .unwrap_or(0);
-  let mut candidate = parent.join(format!("{stem}_erased_{ts}.jpg"));
+  let mut candidate = parent.join(format!("{stem}_copy_{ts}.jpg"));
   let mut n = 1u32;
   while candidate.exists() {
-    candidate = parent.join(format!("{stem}_erased_{ts}_{n}.jpg"));
+    candidate = parent.join(format!("{stem}_copy_{ts}_{n}.jpg"));
     n += 1;
     if n > 99 {
       return Err("无法生成唯一文件名".to_string());

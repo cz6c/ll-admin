@@ -2,6 +2,7 @@
  * 相册 MI-GAN ONNX 模型加载
  * 职责：解析 URL、校验体积、Cache Storage 缓存
  * @note 优先 VITE_MIGAN_MODEL_URL / 本地 public；缺省走 HuggingFace 镜像（CS 首次下载约 28MB）
+ * @note 阶段 A：返回的 ArrayBuffer 由调用方 transfer 给 Worker；ORT wasm 路径在 albumOrtEnv（本地打包，非 CDN）
  */
 
 const CACHE_NAME = "album-migan-v1";

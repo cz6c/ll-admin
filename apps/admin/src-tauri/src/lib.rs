@@ -64,7 +64,7 @@ pub fn run() {
       album::album_scan,
       album::album_cancel_scan,
       album::album_delete_local,
-      album::erase_save::album_save_erased_copy,
+      album::copy_save::album_save_copy,
       album::album_set_capture_at,
       album::album_find_local_duplicates,
       album::album_resolve_duplicate_thumb,

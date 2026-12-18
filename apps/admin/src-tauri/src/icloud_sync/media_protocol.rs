@@ -53,11 +53,13 @@ pub fn handle_request(
   let app = ctx.app_handle().clone();
   std::thread::spawn(move || {
     let response = match serve_thumb(&app, request.uri()) {
+      // 自定义协议不走 app.security.headers；带 CORP 以便 require-corp 场景也能嵌（S3 下无害）
       Ok((ctype, bytes)) => tauri::http::Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, ctype)
         .header(header::CACHE_CONTROL, "private, max-age=604800")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header("Cross-Origin-Resource-Policy", "cross-origin")
         .body(bytes)
         .unwrap_or_else(|_| empty_response(StatusCode::INTERNAL_SERVER_ERROR)),
       Err(code) => empty_response(code),

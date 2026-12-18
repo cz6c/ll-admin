@@ -55,12 +55,13 @@ export async function deleteAlbumLocal(paths: string[]): Promise<number> {
 }
 
 /**
- * 擦除结果另存副本（同目录 JPEG），入库并生成缩略图
+ * 编辑结果另存副本（同目录 JPEG，文件名 `{stem}_copy_{ts}.jpg`），入库并生成缩略图
  * @param sourcePath 原图绝对路径
  * @param jpegBytes JPEG 字节
+ * @note 擦除 / 高清修复共用，不覆盖原图
  */
-export async function saveAlbumErasedCopy(sourcePath: string, jpegBytes: Uint8Array): Promise<MediaFile> {
-  return invoke<MediaFile>("album_save_erased_copy", {
+export async function saveAlbumCopy(sourcePath: string, jpegBytes: Uint8Array): Promise<MediaFile> {
+  return invoke<MediaFile>("album_save_copy", {
     sourcePath,
     jpegBytes: Array.from(jpegBytes)
   });

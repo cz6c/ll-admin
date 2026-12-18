@@ -1,10 +1,8 @@
 /**
- * VXE 暗黑主题桥接（须在 vxe-table / vxe-pc-ui cssvar 之后加载）
- * 把库内 [data-vxe-ui-theme=dark] 色板对齐到 theme.scss 全局 token，便于后续改主题。
- * 启用：VxeUI.setTheme("dark")（见 components/vxeTable.ts）
+ * VXE 浅色主题桥接（须在 vxe-table / vxe-pc-ui cssvar 之后加载）
+ * 把库内 [data-vxe-ui-theme=light] 色板对齐到 theme.scss 全局 token，便于后续改主题。
  */
-[data-vxe-ui-theme="dark"] {
-  color-scheme: dark;
+[data-vxe-ui-theme="light"] {
 
   --vxe-ui-font-family: var(--font-family);
   --vxe-ui-font-color: var(--color-text);
@@ -27,11 +25,12 @@
   --vxe-ui-input-placeholder-color: var(--color-text-placeholder);
   --vxe-ui-input-disabled-background-color: var(--color-bg-container);
 
-  --vxe-ui-loading-background-color: var(--color-bg-mask);
+  /* 浅主题加载遮罩用白底半透明，黑遮罩会把表格压成深灰 */
+  --vxe-ui-loading-background-color: rgba(255, 255, 255, 0.6);
 
-  /* 表头用 elevated，避免与 layout(#000) 糊成一片 */
-  --vxe-ui-table-header-background-color: var(--color-bg-elevated);
-  --vxe-ui-table-column-to-row-background-color: var(--color-bg-elevated);
+  /* 表头用 layout 灰底，与容器白底区分 */
+  --vxe-ui-table-header-background-color: var(--fill-color);
+  --vxe-ui-table-column-to-row-background-color: var(--fill-color);
   --vxe-ui-table-border-color: var(--border-color);
   --vxe-ui-table-row-hover-background-color: var(--color-overlay-hover);
   --vxe-ui-table-row-striped-background-color: var(--color-fill-tertiary);

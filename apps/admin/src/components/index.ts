@@ -8,7 +8,7 @@ import "vxe-table/styles/cssvar.scss";
 import "vxe-table/lib/style.css";
 import "vxe-pc-ui/styles/cssvar.scss";
 import "vxe-pc-ui/lib/style.css";
-/** 须在 VXE cssvar 之后：暗黑色板桥接到全局 token */
+/** 须在 VXE cssvar 之后：浅色色板桥接到全局 token */
 import "@/assets/style/vxeThemeBridge.scss";
 // vue-tippy
 import VueTippy from "vue-tippy";
@@ -29,7 +29,7 @@ export function registerGlobComp(app: App) {
     defaultProps: {
       appendTo: () => document.body,
       interactive: true,
-      theme: "dark",
+      theme: "light",
       maxWidth: 500,
       zIndex: 9999
     }

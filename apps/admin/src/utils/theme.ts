@@ -1,7 +1,7 @@
 /**
  * 主题与 html class 工具
- * 职责：导出与 Ant Design `darkAlgorithm` 一致的色常量；切换主色时用算法刷新 CSS 变量
- * @note 中性色/功能色取 dark map；ConfigProvider 只传 seed（见 App.vue），勿再手调偏亮 alpha
+ * 职责：导出与 Ant Design `defaultAlgorithm` 一致的色常量；切换主色时用算法刷新 CSS 变量
+ * @note 中性色/功能色取 light map；ConfigProvider 只传 seed（见 App.vue）
  */
 
 import { theme as antdTheme } from "ant-design-vue";
@@ -12,40 +12,40 @@ import { theme as antdTheme } from "ant-design-vue";
 export const FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"';
 
-/** 品牌主色 seed（settings / ConfigProvider）；暗黑界面实际用色为算法派生 map */
+/** 品牌主色 seed（settings / ConfigProvider）；界面实际用色为算法派生 map */
 export const COLOR_PRIMARY = "#1688ff";
 
-/** darkAlgorithm 中性字色（seed textBase=#fff） */
-export const COLOR_TEXT = "rgba(255, 255, 255, 0.85)";
-export const COLOR_TEXT_SECONDARY = "rgba(255, 255, 255, 0.65)";
-export const COLOR_TEXT_TERTIARY = "rgba(255, 255, 255, 0.45)";
-export const COLOR_TEXT_DISABLED = "rgba(255, 255, 255, 0.25)";
+/** defaultAlgorithm 中性字色（seed textBase=#000） */
+export const COLOR_TEXT = "rgba(0, 0, 0, 0.88)";
+export const COLOR_TEXT_SECONDARY = "rgba(0, 0, 0, 0.65)";
+export const COLOR_TEXT_TERTIARY = "rgba(0, 0, 0, 0.45)";
+export const COLOR_TEXT_DISABLED = "rgba(0, 0, 0, 0.25)";
 export const COLOR_TEXT_PLACEHOLDER = COLOR_TEXT_DISABLED;
 export const COLOR_TEXT_LIGHT_SOLID = "#ffffff";
 
-/** darkAlgorithm 面色 */
-export const COLOR_BG_CONTAINER = "#141414";
-export const COLOR_BG_LAYOUT = "#000000";
-export const COLOR_BG_ELEVATED = "#1f1f1f";
-export const COLOR_BORDER = "#424242";
+/** defaultAlgorithm 面色 */
+export const COLOR_BG_CONTAINER = "#ffffff";
+export const COLOR_BG_LAYOUT = "#f5f5f5";
+export const COLOR_BG_ELEVATED = "#ffffff";
+export const COLOR_BORDER = "#d9d9d9";
 
 /**
- * 功能色：darkAlgorithm map（seed=#1688ff 时的静态默认）
- * HOVER 取 *TextHover（偏亮），供 ECharts 渐变第二色，勿用算法里偏暗的 *Hover
+ * 功能色：defaultAlgorithm map（seed=#1688ff 时的静态默认）
+ * HOVER 取 *TextHover（偏亮），供 ECharts 渐变第二色
  */
-export const COLOR_SUCCESS = "#49aa19";
-export const COLOR_SUCCESS_HOVER = "#6abe39";
-export const COLOR_WARNING = "#d89614";
-export const COLOR_WARNING_HOVER = "#e8b339";
-export const COLOR_ERROR = "#dc4446";
-export const COLOR_ERROR_HOVER = "#e86e6b";
-export const COLOR_INFO = "#1677dc";
+export const COLOR_SUCCESS = "#52c41a";
+export const COLOR_SUCCESS_HOVER = "#73d13d";
+export const COLOR_WARNING = "#faad14";
+export const COLOR_WARNING_HOVER = "#ffc53d";
+export const COLOR_ERROR = "#ff4d4f";
+export const COLOR_ERROR_HOVER = "#ff7875";
+export const COLOR_INFO = "#1688ff";
 export const COLOR_NEUTRAL = "#8c8c8c";
 export const COLOR_NEUTRAL_BG = "#bfbfbf";
 export const COLOR_NEUTRAL_BORDER = "#d9d9d9";
 
-export const COLOR_FILL_TERTIARY = "rgba(255, 255, 255, 0.08)";
-export const COLOR_FILL_QUATERNARY = "rgba(255, 255, 255, 0.04)";
+export const COLOR_FILL_TERTIARY = "rgba(0, 0, 0, 0.04)";
+export const COLOR_FILL_QUATERNARY = "rgba(0, 0, 0, 0.02)";
 
 /** 设置/移除目标元素 class */
 export function toggleClass(flag: boolean, clsName: string, target?: HTMLElement) {
@@ -56,12 +56,12 @@ export function toggleClass(flag: boolean, clsName: string, target?: HTMLElement
 }
 
 /**
- * 用 darkAlgorithm 把 seed 主色展开为 map，写入 CSS 变量（与 antd 组件同盘）
+ * 用 defaultAlgorithm 把 seed 主色展开为 map，写入 CSS 变量（与 antd 组件同盘）
  * @param primarySeed 品牌主色 seed（settings.theme）
  */
 export function handleThemeStyle(primarySeed: string) {
   const seed = primarySeed?.trim() || COLOR_PRIMARY;
-  const map = antdTheme.darkAlgorithm({
+  const map = antdTheme.defaultAlgorithm({
     ...antdTheme.defaultSeed,
     colorPrimary: seed,
     colorInfo: seed

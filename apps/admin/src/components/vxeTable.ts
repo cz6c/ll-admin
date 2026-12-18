@@ -2,10 +2,8 @@ import { VxeTooltip } from "vxe-pc-ui";
 import { VxeUI, VxeGrid } from "vxe-table";
 
 /**
- * 与 @apps/admin 全局强制暗黑对齐。
- * 未 setTheme 时默认 light：表头/表体/分页仍是白底，而 :root 已写浅色字 → 对比崩坏。
+ * 浅色主题（默认）：色板由 vxeThemeBridge.scss 桥接到 theme.scss 全局 token
  */
-VxeUI.setTheme("dark");
 
 /**
  * 树表展开/收起图标：对齐 ant-design up/down-circle-outlined

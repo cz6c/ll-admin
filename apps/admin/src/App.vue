@@ -24,15 +24,15 @@ defineOptions({
 
 const settingsStore = useSettingsStore();
 
-/** 启动即按 seed 同步 dark map → CSS，避免仅改设置时才写入 */
+/** 启动即按 seed 同步 light map → CSS，避免仅改设置时才写入 */
 handleThemeStyle(settingsStore.theme || COLOR_PRIMARY);
 
 /**
- * 全局强制暗黑：只传 seed，中性/功能 map 交给 darkAlgorithm 派生
+ * 全局浅色：只传 seed，中性/功能 map 交给 defaultAlgorithm 派生
  * （CSS 桥接默认见 theme.scss；改主色时 handleThemeStyle 同步 map）
  */
 const antdTheme = computed(() => ({
-  algorithm: theme.darkAlgorithm,
+  algorithm: theme.defaultAlgorithm,
   token: {
     colorPrimary: settingsStore.theme || COLOR_PRIMARY,
     colorInfo: settingsStore.theme || COLOR_PRIMARY,

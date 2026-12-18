@@ -199,12 +199,6 @@ watch(visible, open => {
                     「批量下载」「批量移除」不展示、不可勾选近一年内项（优先拍摄时间，无则按目录排序时间）
                   </p>
                 </a-form-item>
-
-                <a-divider orientation="left">QQ 空间同步</a-divider>
-
-                <a-form-item label="落盘目录">
-                  <p class="mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">固定路径：相册根/QzoneSync/&lt;QQ号&gt;/&lt;相册&gt;/</p>
-                </a-form-item>
               </template>
             </a-form>
           </a-card>

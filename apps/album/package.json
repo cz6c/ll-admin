@@ -22,7 +22,7 @@
     "typecheck": "vue-tsc --noEmit",
     "svgo": "svgo -f ./src/assets/svg -o ./src/assets/svg"
   },
-  "description": "本地相册",
+  "description": "云相册备份助手",
   "author": {
     "name": "cz6code",
     "email": "chenzb961@163.com",

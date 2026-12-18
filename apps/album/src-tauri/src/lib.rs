@@ -1,10 +1,11 @@
 //! Tauri 桌面壳：单实例、托盘、外链 opener
 //! 职责：壳层能力；应用设置在前端 UI（CcToolsBar），不使用原生系统菜单栏
-//! 适用：相册独立 CS（Win x64）；identifier 沿用 com.ll.admin 保持数据目录兼容
+//! 适用：云相册备份助手 CS（Win x64）
 
 mod album;
 mod app_settings;
 mod icloud_sync;
+mod license;
 mod qzone_sync;
 mod sync_common;
 
@@ -57,6 +58,9 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       app_settings::app_settings_get,
       app_settings::app_settings_save,
+      license::license_get_state,
+      license::license_save_token,
+      license::license_clear_token,
       album::album_get_settings,
       album::album_save_settings,
       album::album_scan,

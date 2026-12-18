@@ -1,6 +1,6 @@
 <!--
   本地相册全屏预览灯箱
-  职责：图/视频/实况预览；Esc/方向键；缩放顶栏（静态图/Live）+ 信息/删除；底栏胶片条（含左右切）
+  职责：图/视频/实况预览；Esc/方向键；缩放顶栏（静态图/Live）+ 信息/擦除/修复；底栏胶片条（含左右切）
   适用：album/index.vue（同步抽屉不提供灯箱）
   @note Teleport body；CS 下 top/高度扣 --cs-shell-bar-height，z-index 低于 ToolsBar(2000)；信息 Tooltip 介于灯箱与顶栏之间
   @note 静态图与实况静帧：套索擦除（MI-GAN）与高清修复（超分）互斥；另存 `{stem}_copy_*.jpg` 不改原图/不动 MOV
@@ -43,15 +43,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [filePath?: string];
-  /** 删除当前项；父页确认并删盘后刷新列表，本组件按列表收缩夹索引 */
-  delete: [file: MediaFile];
   /** 擦除另存成功：父页并入列表并切到新文件 */
   erasedSaved: [file: MediaFile];
 }>();
 
 defineOptions({ name: "MediaViewer" });
 
-/** CS 桌面端才可删本地盘文件 */
+/** CS 桌面端：擦除/修复另存等依赖本地 fs */
 const inTauri = isTauri();
 
 const currentIndex = ref(0);
@@ -317,13 +315,6 @@ watch(
     if (currentIndex.value >= len) currentIndex.value = len - 1;
   }
 );
-
-/** 顶栏删除：交给父页走与宫格右键相同的确认/删盘 */
-function onToolbarDelete() {
-  const file = current.value?.file;
-  if (!file || !inTauri) return;
-  emit("delete", file);
-}
 
 function syncLassoCanvasSize() {
   const wrap = eraseWrapRef.value;
@@ -821,11 +812,6 @@ onMounted(() => {
                 </template>
               </a-button>
             </a-tooltip>
-            <a-button type="text" title="删除本地" aria-label="删除本地" :disabled="!inTauri" @click="onToolbarDelete">
-              <template #icon>
-                <CcIconifyIcon icon="ant-design:delete-outlined" width="20" height="20" />
-              </template>
-            </a-button>
           </div>
         </div>
         <a-button class="viewer-top-toolbar__close" shape="circle" type="text" title="关闭 (Esc)" aria-label="关闭" @click="close">
@@ -1016,10 +1002,6 @@ onMounted(() => {
     }
   }
 
-  /* 删除保留危险色 hover，与信息按钮区分 */
-  :deep(.ant-btn[aria-label="删除本地"]:hover:not(:disabled)) {
-    color: var(--color-error);
-  }
 }
 /* 关闭仍在右上角原位（top 12 / right 16 / 40 圆钮），仅 DOM 归入顶栏 */
 .viewer-top-toolbar__close {

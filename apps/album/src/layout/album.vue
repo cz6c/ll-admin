@@ -1,7 +1,7 @@
 <!--
-  本地相册独立壳（主窗内）
+  云相册备份助手独立壳（主窗内）
   职责：承载相册页路由；主题跟随 App 全局强制暗黑（不再嵌套暗黑岛）
-  iCloud / QQ 空间同步已合并为相册页浮动触发区
+  iCloud 同步已合并为相册页浮动触发区
 -->
 <script setup lang="ts">
 defineOptions({ name: "AlbumLayout" });

@@ -11,9 +11,15 @@ export enum RouterEnum {
   BASE_NOT_FOUND_NAME = "NOT_FOUND"
 }
 
-// 路由表（相册独立应用：单页 + 兜底）
+// 路由表（相册独立应用：激活页 + 相册 + 兜底）
 const routesList: AppRouteRecordRaw[] = [
   { path: "/", name: "Root", redirect: "/album/gallery" },
+  {
+    path: "/license/activate",
+    name: "LicenseActivate",
+    component: () => import("@/views/license/ActivatePage.vue"),
+    meta: { title: "激活", noCache: true }
+  },
   ...albumConstantRoutes,
   {
     path: "/:pathMatch(.*)*",

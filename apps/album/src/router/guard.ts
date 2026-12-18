@@ -2,6 +2,10 @@ import type { Router } from "vue-router";
 import nProgress from "nprogress";
 import { message, notification } from "ant-design-vue";
 import { productConfig } from "@/config";
+import { getLicenseState } from "@/api/license";
+import { isTauri } from "@/utils/tauri";
+
+const ACTIVATE_PATH = "/license/activate";
 
 /**
  * @description: 创建 通用路由守卫
@@ -29,6 +33,22 @@ function setupCommonGuard(router: Router) {
       notification.destroy();
     } catch (error) {
       console.log("message guard error:" + error);
+    }
+
+    // 桌面端：无本地下发码则只允许进激活页
+    if (isTauri()) {
+      try {
+        const state = await getLicenseState();
+        if (!state.activated && to.path !== ACTIVATE_PATH) {
+          return ACTIVATE_PATH;
+        }
+        if (state.activated && to.path === ACTIVATE_PATH) {
+          return "/album/gallery";
+        }
+      } catch (error) {
+        console.log("license guard error:" + error);
+        if (to.path !== ACTIVATE_PATH) return ACTIVATE_PATH;
+      }
     }
 
     return true;

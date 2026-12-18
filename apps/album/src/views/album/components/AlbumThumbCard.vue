@@ -28,7 +28,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   open: [file: MediaFile];
   toggle: [file: MediaFile];
-  delete: [file: MediaFile];
   reveal: [file: MediaFile];
 }>();
 
@@ -65,10 +64,6 @@ function onClick() {
   emit("open", props.file);
 }
 
-function onDelete() {
-  emit("delete", props.file);
-}
-
 function onReveal() {
   emit("reveal", props.file);
 }
@@ -87,7 +82,6 @@ function onReveal() {
       <template #overlay>
         <a-menu>
           <a-menu-item key="reveal-explorer" @click="onReveal">在文件资源管理器中显示</a-menu-item>
-          <a-menu-item key="delete-local" danger @click="onDelete">删除本地</a-menu-item>
         </a-menu>
       </template>
     </a-dropdown>

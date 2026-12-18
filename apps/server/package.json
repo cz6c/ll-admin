@@ -24,7 +24,10 @@
     "migration:run": "cross-env NODE_ENV=development typeorm-ts-node-commonjs migration:run -d ./src/config/typeorm.config.ts",
     "migration:run:prod": "cross-env NODE_ENV=production typeorm-ts-node-commonjs migration:run -d ./src/config/typeorm.config.ts",
     "migration:revert": "cross-env NODE_ENV=development typeorm-ts-node-commonjs migration:revert -d ./src/config/typeorm.config.ts",
-    "migration:revert:prod": "cross-env NODE_ENV=production typeorm-ts-node-commonjs migration:revert -d ./src/config/typeorm.config.ts"
+    "migration:revert:prod": "cross-env NODE_ENV=production typeorm-ts-node-commonjs migration:revert -d ./src/config/typeorm.config.ts",
+    "license:gen": "cross-env NODE_ENV=development ts-node -r tsconfig-paths/register ./src/modules/license/cli.ts gen",
+    "license:reset": "cross-env NODE_ENV=development ts-node -r tsconfig-paths/register ./src/modules/license/cli.ts reset",
+    "license:revoke": "cross-env NODE_ENV=development ts-node -r tsconfig-paths/register ./src/modules/license/cli.ts revoke"
   },
   "dependencies": {
     "@liaoliaots/nestjs-redis": "^10.0.0",

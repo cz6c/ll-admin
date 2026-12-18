@@ -5338,6 +5338,43 @@ VALUES
 UNLOCK TABLES;
 
 --
+-- Table structure for table `license_code`
+--
+DROP TABLE IF EXISTS `license_code`;
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+
+/*!50503 SET character_set_client = utf8mb4 */;
+
+CREATE TABLE
+  `license_code` (
+    `license_id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `code` varchar(64) NOT NULL COMMENT '激活码',
+    `license_status` enum('unused', 'activated', 'revoked') NOT NULL DEFAULT 'unused' COMMENT '激活状态',
+    `machine_id` varchar(128) DEFAULT NULL COMMENT '绑定机器码',
+    `license_token` varchar(64) DEFAULT NULL COMMENT '下发给客户端的唯一码',
+    `activated_at` datetime DEFAULT NULL COMMENT '首次激活时间',
+    `remark` varchar(200) DEFAULT NULL COMMENT '备注（如闲鱼买家 ID）',
+    `create_time` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
+    PRIMARY KEY (`license_id`),
+    UNIQUE KEY `UQ_license_code_code` (`code`),
+    UNIQUE KEY `UQ_license_code_token` (`license_token`)
+  ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '买断激活码（相册 CS）';
+
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Dumping data for table `license_code`
+--
+LOCK TABLES `license_code` WRITE;
+
+/*!40000 ALTER TABLE `license_code` DISABLE KEYS */;
+
+/*!40000 ALTER TABLE `license_code` ENABLE KEYS */;
+
+UNLOCK TABLES;
+
+--
 -- Dumping routines for database 'loca_test'
 --
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;

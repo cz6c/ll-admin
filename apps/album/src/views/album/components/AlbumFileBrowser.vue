@@ -47,7 +47,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   enterFolder: [relPath: string];
   open: [file: MediaFile];
-  delete: [file: MediaFile];
   reveal: [file: MediaFile];
   toggleFile: [file: MediaFile];
   toggleFolder: [relPath: string];
@@ -209,7 +208,6 @@ function folderGlyphClass(folder: AlbumFileFolder): Record<string, boolean> {
             :file="p.item.file"
             :selected="selectMode && isSelected(p.item.file.path)"
             :style="thumbHostStyle(cellWidth)"
-            @delete="emit('delete', $event)"
             @reveal="emit('reveal', $event)"
           />
           <span class="item-name" :title="p.item.file.name">{{ p.item.file.name }}</span>

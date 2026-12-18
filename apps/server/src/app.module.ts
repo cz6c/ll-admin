@@ -36,6 +36,7 @@ import { CacheModule } from "./modules/monitor/cache/cache.module";
 import { LoginlogModule } from "./modules/monitor/loginlog/loginlog.module";
 import { OperlogModule } from "./modules/monitor/operlog/operlog.module";
 import { ServerModule } from "./modules/monitor/server/server.module";
+import { LicenseModule } from "./modules/license/license.module";
 
 @Global()
 @Module({
@@ -106,7 +107,8 @@ import { ServerModule } from "./modules/monitor/server/server.module";
     CacheModule,
     LoginlogModule,
     OperlogModule,
-    ServerModule
+    ServerModule,
+    LicenseModule
   ],
   providers: [
     {

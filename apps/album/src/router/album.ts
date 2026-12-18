@@ -1,7 +1,7 @@
 /**
- * 本地相册静态路由
+ * 云相册备份助手静态路由
  * 职责：独立壳布局承载相册页；单页应用唯一业务路由
- * 适用：相册独立应用（iCloud / QQ 空间同步已合并进相册页浮动触发区）
+ * 适用：相册独立应用（iCloud 同步已合并进相册页浮动触发区）
  */
 
 import type { AppRouteRecordRaw } from "#/utils";
@@ -17,7 +17,7 @@ export const albumConstantRoutes: AppRouteRecordRaw[] = [
     hidden: true,
     redirect: "/album/gallery",
     meta: {
-      title: "本地相册",
+      title: "云相册备份助手",
       breadcrumb: false
     },
     children: [
@@ -25,7 +25,7 @@ export const albumConstantRoutes: AppRouteRecordRaw[] = [
         path: "/album/gallery",
         name: "AlbumGallery",
         component: () => import("@/views/album/index.vue"),
-        meta: { title: "相册", noCache: true }
+        meta: { title: "相册", requiresLicense: true, noCache: true }
       }
     ]
   }

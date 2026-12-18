@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "本地相册",
+  "productName": "云相册备份助手",
   "version": "0.0.8",
-  "identifier": "com.ll.admin",
+  "identifier": "com.cz6.icloudsync",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:9597",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "本地相册",
+        "title": "云相册备份助手",
         "width": 1228,
         "height": 800,
         "minWidth": 1228,
@@ -34,7 +34,7 @@
         "Cross-Origin-Opener-Policy": "same-origin",
         "Cross-Origin-Embedder-Policy": "credentialless"
       },
-      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://webapi.amap.com https://*.amap.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://*.amap.com; img-src 'self' data: blob: https: http: asset: http://asset.localhost http://qzoneimg.localhost qzoneimg: http://icloudimg.localhost icloudimg:; media-src 'self' blob: https: http: asset: http://asset.localhost http://qzoneimg.localhost qzoneimg: http://icloudimg.localhost icloudimg:; connect-src 'self' https: http: ws: wss:; font-src 'self' data:; frame-src 'self' https:;"
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://webapi.amap.com https://*.amap.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://*.amap.com; img-src 'self' data: blob: https: http: asset: http://asset.localhost http://icloudimg.localhost icloudimg:; media-src 'self' blob: https: http: asset: http://asset.localhost http://icloudimg.localhost icloudimg:; connect-src 'self' https: http: ws: wss:; font-src 'self' data:; frame-src 'self' https:;"
     }
   },
   "bundle": {

@@ -73,6 +73,7 @@ perm:
       - { path: '/refreshToken', method: 'POST' }
       - { path: '/common/area/trees', method: 'GET' }
       - { path: '/posterEdit/extractText', method: 'POST' }
+      - { path: '/license/activate', method: 'POST' }
 
 mail:
   host: 'smtp.example.com'

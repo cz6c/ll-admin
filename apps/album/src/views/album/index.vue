@@ -2,14 +2,12 @@
   相册主页 — 图库 / 文件资源双模式
   职责：扫描根目录；图库模式按日宫格+图库筛+年份轴；文件模式面包屑+当前目录文件夹/媒体；两模式可切换
   主流程：discover 全库 → 图库筛（仅图库模式）→ 宫格挂最新年或 cwd 列表；
-  意图先行（双模式）：更多菜单进「改拍摄时间 / 批量删除」→ 左侧展开执行按钮+取消；
-  图库勾选宫格；文件勾选当前层同级（文件夹执行时再展开子孙，意图内不可进目录）；
-  右键：在资源管理器中显示 / 删除本地
+  右键：在资源管理器中显示（改拍摄时间 / 批量删本地 / Qzone 入口已摘，代码保留）
 -->
 <script setup lang="ts">
 import $feedback from "@/utils/feedback";
 import { dateUtil } from "@llcz/common";
-import { deleteAlbumLocal, getAlbumSettings, revealAlbumInExplorer, type AlbumPathRename } from "@/api/album";
+import { getAlbumSettings, revealAlbumInExplorer } from "@/api/album";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
 import AlbumThumbCard from "./components/AlbumThumbCard.vue";
@@ -19,7 +17,6 @@ import {
   albumDirExists,
   buildAlbumBreadcrumb,
   buildAlbumDirIndex,
-  collectMediaUnderDir,
   listAlbumCwd,
   normalizeAlbumRelDir,
   type AlbumRelDir
@@ -28,10 +25,8 @@ import { collectLibraryOptions, matchesLibrary } from "./albumLibrary";
 import { buildAlbumYearAxis, filterFilesByYearKeys } from "./albumYearAxis";
 import { buildAlbumDayLayout, DAY_HEADER_HEIGHT, findDaySectionAt, sliceVisibleDayLayout } from "./albumDayLayout";
 import type { AlbumFilePlacement } from "./albumFileLayout";
-import CaptureAtRewriteModal from "./components/CaptureAtRewriteModal.vue";
 import MediaViewer from "./components/MediaViewer.vue";
 import AlbumIcloudSync from "./icloudSync/index.vue";
-import AlbumQzoneSync from "./qzoneSync/index.vue";
 import DuplicateCleanupModal from "./components/DuplicateCleanupModal.vue";
 import { ALBUM_LAYOUT, computeAlbumGridLayout } from "./albumLayout";
 import { useAlbumModeSelect, type AlbumViewMode } from "./useAlbumModeSelect";
@@ -79,6 +74,8 @@ watch(
   },
   { flush: "sync" }
 );
+/** 改拍摄时间弹窗入口已摘；保留 false 供年份快捷键忽略逻辑不变 */
+/** 改拍摄时间弹窗入口已摘；保留 false 供年份快捷键忽略逻辑不变 */
 const captureRewriteOpen = ref(false);
 /**
  * 右侧已挂载的年份（升序存储；列表展示新→旧）
@@ -278,17 +275,12 @@ const filePlacements = ref<AlbumFilePlacement[]>([]);
 const canvasEl = ref<HTMLElement | null>(null);
 
 const {
-  intent,
   selectMode,
-  selectedPaths,
   marqueeStyle,
   marqueeActive,
   isSelected,
   isFolderSelected,
-  enterIntent,
   exitIntent,
-  removePaths,
-  remapPaths,
   toggleGalleryPath,
   onGalleryPointerDown,
   onGalleryDragStart,
@@ -310,7 +302,7 @@ const {
 /** 离开图库前记录滚动，避免 v-if 重挂后多次钉底导致位置漂移 */
 let galleryScrollBeforeFiles: number | null = null;
 
-/** 模式切换：记忆偏好并清空意图 */
+/** 模式切换：记忆偏好并清空意图（批量入口已摘） */
 watch(viewMode, (mode, prev) => {
   try {
     localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
@@ -328,23 +320,13 @@ watch(viewMode, (mode, prev) => {
   }
 });
 
-/** 换图库清空勾选，避免跨库误改 / 误删 */
 watch(libraryFilter, () => {
   if (viewMode.value === "gallery") exitIntent();
 });
 
-/** 面包屑换目录清空意图（不可跨目录累积勾选） */
 watch(cwdRel, () => {
   if (viewMode.value === "files") exitIntent();
 });
-
-/**
- * 可开意图的媒体数：图库=当前图库筛结果；文件=cwd 含子树
- * 为 0 时禁用更多菜单两项
- */
-const intentCatalogCount = computed(() =>
-  viewMode.value === "gallery" ? catalogFiles.value.length : collectMediaUnderDir(dirIndex.value, cwdRel.value).length
-);
 
 function navigateFileCwd(relPath: AlbumRelDir) {
   cwdRel.value = normalizeAlbumRelDir(relPath);
@@ -362,17 +344,6 @@ function toggleViewMode() {
 const viewModeToggleTitle = computed(() => (viewMode.value === "gallery" ? "切换到文件模式" : "切换到图库模式"));
 
 const viewModeToggleIcon = computed(() => (viewMode.value === "gallery" ? "ant-design:folder-outlined" : "ant-design:appstore-outlined"));
-
-/** 勾选 → 修改拍摄时间弹窗 / 批量删除候选 */
-const selectedFiles = computed(() => selectedPaths.value.map(p => pathIndex.value.get(p)).filter((f): f is MediaFile => !!f));
-const selectedCount = computed(() => selectedPaths.value.length);
-/** 意图内左侧执行按钮文案（含已勾数量） */
-const activeIntentLabel = computed(() => {
-  if (intent.value === "captureAt") return `修改拍摄时间 (${selectedCount.value})`;
-  if (intent.value === "delete") return `批量删除 (${selectedCount.value})`;
-  return "";
-});
-const batchDeleting = ref(false);
 
 function onThumbToggle(file: MediaFile) {
   toggleGalleryPath(file.path);
@@ -395,25 +366,6 @@ function onFileToggleFolder(relPath: string) {
 
 function onFileBrowserPointerDown(event: PointerEvent, host: { scrollEl: HTMLElement; canvasEl: HTMLElement }) {
   onFilePointerDown(event, host);
-}
-
-/** 更多菜单：进入意图（执行须再点左侧文字按钮） */
-function onBatchMenuClick(info: { key: string | number }) {
-  const key = String(info.key);
-  if (key === "captureAt" || key === "delete") enterIntent(key);
-}
-
-/** 意图内：左侧文字按钮执行当前批量操作 */
-function onActiveIntentClick() {
-  if (intent.value === "captureAt") {
-    if (selectedCount.value === 0) {
-      $feedback.message.warning("请先勾选要修改拍摄时间的照片");
-      return;
-    }
-    captureRewriteOpen.value = true;
-    return;
-  }
-  if (intent.value === "delete") void confirmBatchDeleteLocal();
 }
 
 const bufferPx = computed(() => Math.max(ALBUM_YEAR_EDGE_PX, BUFFER_ROWS * rowHeight.value));
@@ -454,80 +406,6 @@ function onErasedSaved(file: MediaFile) {
 
 function onDuplicatesDeleted() {
   void scan(true);
-}
-
-/** 从 groups 去掉已删 path（含 Live 成对仍存在的仍项由 path 过滤） */
-function removeFilesFromGroups(removedPaths: Set<string>) {
-  groups.value = groups.value.map(g => ({
-    ...g,
-    files: g.files.filter(f => !removedPaths.has(f.path))
-  }));
-}
-
-/** 收集删除用盘路径：主 path + 可选 videoPath（Live mov） */
-function collectDeleteDiskPaths(files: MediaFile[]): string[] {
-  const paths: string[] = [];
-  for (const file of files) {
-    paths.push(file.path);
-    if (file.videoPath?.trim()) paths.push(file.videoPath);
-  }
-  return paths;
-}
-
-/** 右键删除本地文件（不触碰 iCloud sync assets） */
-async function onDeleteLocal(file: MediaFile) {
-  if (!isTauri()) return;
-  try {
-    // 灯箱 z-index 1500 且已让出 CS 顶栏：确认只需高于灯箱，遮罩仍走 antd.scss 的扣顶
-    await $feedback.confirm(`将从磁盘删除「${file.name}」。`, {
-      title: "删除本地文件？",
-      okText: "删除",
-      ...(viewerState.value ? { zIndex: 1800 } : {})
-    });
-  } catch {
-    return;
-  }
-  await deleteAlbumLocal(collectDeleteDiskPaths([file]));
-  $feedback.message.success("已删除本地文件");
-  removeFilesFromGroups(new Set([file.path]));
-}
-
-/**
- * 批量删除本地：仅磁盘，不碰云端；确认后一次性 deleteAlbumLocal
- */
-async function confirmBatchDeleteLocal() {
-  if (!isTauri()) return;
-  const files = selectedFiles.value;
-  if (files.length === 0) {
-    $feedback.message.warning("请先勾选要删除的照片");
-    return;
-  }
-  try {
-    await $feedback.confirm(`将从磁盘删除所选 ${files.length} 项。`, {
-      title: "批量删除本地文件？",
-      okText: "删除"
-    });
-  } catch {
-    return;
-  }
-  if (batchDeleting.value) return;
-  batchDeleting.value = true;
-  try {
-    const mediaPaths = files.map(f => f.path);
-    await deleteAlbumLocal(collectDeleteDiskPaths(files));
-    removeFilesFromGroups(new Set(mediaPaths));
-    removePaths(mediaPaths);
-    $feedback.message.success(`已删除 ${files.length} 项本地文件`);
-  } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "删除失败");
-  } finally {
-    batchDeleting.value = false;
-  }
-}
-
-/** 改拍摄时间成功：同步勾选 path（可能因改名变化），不退出意图 */
-function onCaptureAtSaved(renames: AlbumPathRename[] = []) {
-  remapPaths(renames);
 }
 
 function placementStyle(item: { left: number; top: number; width: number; height: number }): Record<string, string> {
@@ -620,33 +498,6 @@ onBeforeUnmount(() => {
           </nav>
           <span class="album-stats" :title="filteredStatsText">{{ filteredStatsText }}</span>
           <div class="album-toolbar-actions">
-            <!-- 意图内：左侧展开当前操作 + 取消；空闲收进「更多」圆形按钮 -->
-            <template v-if="intent">
-              <a-button
-                size="small"
-                type="primary"
-                :danger="intent === 'delete'"
-                :loading="intent === 'delete' && batchDeleting"
-                :disabled="intent === 'delete' && !inTauri"
-                @click="onActiveIntentClick"
-              >
-                {{ activeIntentLabel }}
-              </a-button>
-              <a-button size="small" @click="exitIntent">取消</a-button>
-            </template>
-            <a-dropdown v-else :trigger="['click']">
-              <a-button shape="circle" title="批量操作" @click.prevent>
-                <template #icon>
-                  <CcIconifyIcon icon="ant-design:more-outlined" width="16px" height="16px" />
-                </template>
-              </a-button>
-              <template #overlay>
-                <a-menu @click="onBatchMenuClick">
-                  <a-menu-item key="captureAt" :disabled="intentCatalogCount === 0">修改拍摄时间</a-menu-item>
-                  <a-menu-item key="delete" danger :disabled="intentCatalogCount === 0 || !inTauri">批量删除</a-menu-item>
-                </a-menu>
-              </template>
-            </a-dropdown>
             <a-button shape="circle" :title="viewModeToggleTitle" @click="toggleViewMode">
               <template #icon>
                 <CcIconifyIcon :icon="viewModeToggleIcon" width="16px" height="16px" />
@@ -688,7 +539,6 @@ onBeforeUnmount(() => {
                   :style="placementStyle(item)"
                   @open="openViewer"
                   @toggle="onThumbToggle"
-                  @delete="onDeleteLocal"
                   @reveal="onRevealInExplorer"
                 />
                 <div v-if="marqueeStyle" class="album-marquee" :style="marqueeStyle" />
@@ -709,7 +559,6 @@ onBeforeUnmount(() => {
           @update:placements="filePlacements = $event"
           @enter-folder="onFileEnterFolder"
           @open="openViewer"
-          @delete="onDeleteLocal"
           @reveal="onRevealInExplorer"
           @toggle-file="onFileToggle"
           @toggle-folder="onFileToggleFolder"
@@ -725,16 +574,12 @@ onBeforeUnmount(() => {
       :initial-group-idx="viewerState.groupIdx"
       :initial-file-idx="viewerState.fileIdx"
       @close="onViewerClose"
-      @delete="onDeleteLocal"
       @erased-saved="onErasedSaved"
     />
 
     <AlbumIcloudSync />
-    <AlbumQzoneSync />
 
     <DuplicateCleanupModal v-model:open="duplicateModalOpen" @deleted="onDuplicatesDeleted" />
-
-    <CaptureAtRewriteModal v-model:open="captureRewriteOpen" :files="selectedFiles" @saved="onCaptureAtSaved" />
   </div>
 </template>
 

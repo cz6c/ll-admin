@@ -1,8 +1,8 @@
 <template>
   <a-config-provider :locale="zhCN" :theme="antdTheme">
     <div class="app-root is-cs">
-      <CcToolsBar />
-      <CcSettingsModal />
+      <CcToolsBar v-if="showShellChrome" />
+      <CcSettingsModal v-if="showShellChrome" />
       <div class="app-body">
         <router-view />
       </div>
@@ -29,8 +29,12 @@ defineOptions({
 });
 
 const router = useRouter();
+const route = useRoute();
 const settingsStore = useSettingsStore();
 const { open: openCsSettings } = useCsSettingsModal();
+
+/** 激活页不展示顶栏/设置，避免未授权先改本机配置 */
+const showShellChrome = computed(() => route.path !== "/license/activate");
 
 useIcloudSyncBackgroundNotify();
 

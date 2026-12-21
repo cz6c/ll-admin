@@ -64,7 +64,8 @@ const upperExt = computed(() => props.ext?.toUpperCase() ?? "");
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--fill-color);
+  /* 宫格缝是页面 #141414，缩略图用浮层灰，让照片从底上浮出来 */
+  background: var(--color-bg-elevated);
   /* 避免父级 font-size:0 导致角标文字不可见 */
   font-size: 12px;
 }
@@ -89,7 +90,7 @@ const upperExt = computed(() => props.ext?.toUpperCase() ?? "");
   align-items: center;
   justify-content: center;
   gap: 4px;
-  background: var(--fill-color);
+  background: var(--color-bg-elevated);
 }
 
 .thumb-ext {

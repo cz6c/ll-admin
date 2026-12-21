@@ -940,6 +940,62 @@ pub fn get_job(_conn: &Connection, job_id: i64) -> Result<Option<JobRow>, String
   job_mem::get(job_id)
 }
 
+/// 灯箱/协议用：dest、媒体类型、原始文件名
+pub struct AssetPreviewSource {
+  /// 已同步落盘路径；未下载则为空
+  pub dest_path: Option<String>,
+  /// catalog 媒体类型：photo / video / live
+  pub media_kind: String,
+  /// 云端原始文件名，用于判断 HEIC / 视频扩展名
+  pub original_filename: String,
+}
+
+/// 按 asset_id 取预览所需元数据（still 优先，与 dest_path 同一套排序）
+/// @note checkLocalFile=false 时前端没有 dest；协议侧靠这条记录决定本地优先还是拉云端 ORIGINAL
+pub fn get_asset_preview_source(
+  conn: &Connection,
+  apple_id: &str,
+  asset_id: &str,
+) -> Result<Option<AssetPreviewSource>, String> {
+  let mut stmt = conn
+    .prepare(
+      r#"
+      SELECT dest_path, media_kind, original_filename, part FROM assets
+      WHERE apple_id = ?1 AND asset_id = ?2
+      ORDER BY CASE part WHEN 'still' THEN 0 ELSE 1 END
+      "#,
+    )
+    .map_err(|e| format!("查询预览元数据失败: {e}"))?;
+  let mut rows = stmt
+    .query_map(params![apple_id, asset_id], |row| {
+      Ok((
+        row.get::<_, Option<String>>(0)?,
+        row.get::<_, String>(1)?,
+        row.get::<_, String>(2)?,
+        row.get::<_, String>(3)?,
+      ))
+    })
+    .map_err(|e| format!("查询预览元数据失败: {e}"))?;
+  if let Some(r) = rows.next() {
+    let (dest_path, media_kind, original_filename, _part) =
+      r.map_err(|e| format!("读取预览元数据失败: {e}"))?;
+    let dest_path = dest_path.and_then(|p| {
+      let t = p.trim().to_string();
+      if t.is_empty() {
+        None
+      } else {
+        Some(t)
+      }
+    });
+    return Ok(Some(AssetPreviewSource {
+      dest_path,
+      media_kind,
+      original_filename,
+    }));
+  }
+  Ok(None)
+}
+
 /// 按 asset_id 查本地 dest_path（缩略图协议用：已同步图片直接本地生成缩略图，不走 sidecar）
 /// @note 同一 asset_id 可能有 still/mov 两行；优先取 still（图片），无则取首个非空
 pub fn get_asset_dest_path(

@@ -3,7 +3,7 @@
   职责：相册页左下角固定入口 + 右侧 Drawer
   适用：IcloudSyncFab / QzoneSyncFab；业务 Panel、删云、框选逻辑留在调用方
   @note fabStackIndex：0=贴底，1=在其上叠一颗；双云均固定左下，避免拖拽与点击冲突
-  @note 同步抽屉不提供灯箱（能力不完整：非大图且无实况/视频），预览请用本地相册
+  @note iCloud 抽屉灯箱由调用方挂原图预览；本壳只负责 FAB + Drawer
 -->
 <script setup lang="ts">
 const props = withDefaults(

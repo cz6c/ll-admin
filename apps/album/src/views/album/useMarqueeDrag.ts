@@ -2,7 +2,7 @@
  * 鼠标左键拖拽框选
  * 职责：移动超过几像素后画选框、贴边自动滚、吞掉随后的 click 与图片原生拖拽
  * 适用：相册宫格（几何命中）与同步抽屉宫格（DOM 命中）；勾选怎么写入由调用方决定
- * @note 选框坐标相对 frameEl（overlay 的定位父级）。一拖就框选，不长按
+ * @note 选框坐标相对 frameEl。frame 若同时是滚动容器，调用方须把选框加上 scroll 再和内容坐标命中。一拖就框选，不长按
  */
 import type { CSSProperties } from "vue";
 import { onScopeDispose } from "vue";

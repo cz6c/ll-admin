@@ -1,6 +1,6 @@
 /**
  * 本地相册 Tauri 命令封装
- * 职责：扫描设置之外的按需能力（HEVC 播放代理、重复检测等）
+ * 职责：相册设置读写，以及扫描之外的按需能力（HEVC 播放代理、重复检测等）
  */
 import { invoke } from "@tauri-apps/api/core";
 import type { DuplicateGroup, MediaFile } from "@/views/album/types";
@@ -116,6 +116,14 @@ export async function getAlbumRootDir(): Promise<string> {
 /** 读取相册本地设置 */
 export function getAlbumSettings(): Promise<AlbumSettings> {
   return invoke<AlbumSettings>("album_get_settings");
+}
+
+/**
+ * 保存相册根目录
+ * @note 根路径变化后 Rust 会把下次扫描标成全量 discover
+ */
+export function saveAlbumSettings(settings: AlbumSettings): Promise<void> {
+  return invoke<void>("album_save_settings", { settings });
 }
 
 /**

@@ -8,7 +8,7 @@
 > - AI 擦除 / 高清修复 / 重复清理保留为亮点；模型沿用现有按需下载（不进安装包）；不做统一磁盘仓 / 断点续传（最快落地）
 > - 买断授权：首启输激活码 + 上报机器码 → `apps/server` 校验并绑定 → 下发唯一码落本地；**三者对应（激活码 ↔ 机器码 ↔ 下发码）**；之后只看本地有无下发码（不做定期在线鉴权）；不做 RSA / keyring 双写
 > - 一机一码：同一激活码绑定首台机器；他机再用同一码 → 拒绝（须卖家解绑/重置后再激活）
-> - 激活 API 挂现有 `apps/server` 公网部署；客户端基址 `VITE_LICENSE_API_BASE`（空则回落 `VITE_BASE_URL`）
+> - 激活 API 挂现有 `apps/server` 公网部署；客户端由 Rust `reqwest` 转发；后端根地址统一 `VITE_BASE_URL`（开发 `http://localhost:6060`、预发 `http://47.107.91.20:6060`、生产 `https://api.2415.tech`），激活与后续埋点共用
 > - 首发包：**不做** updater
 > - 不做官网；B1（QQ 空间同步）、B5（批量改拍摄时间）、B6（批量删除本地）隐藏入口、代码保留
 > - 实施进度：阶段 1/3/4.1 已落地；`license_code` migration + `init.sql` 已同步
@@ -53,7 +53,7 @@
        ↓
 客户端采集 machineId（机器码）
        ↓
-POST /license/activate { code, machineId }
+Rust POST /license/activate { code, machineId }（前端只 invoke 激活码）
        ↓
 服务端校验并写入绑定：
   - 码不存在 / 已吊销 → 拒绝
@@ -88,10 +88,10 @@ POST /license/activate { code, machineId }
 
 #### 3.2 客户端（`apps/album`）
 
-- Rust：采集 `machineId`（Windows：主板 UUID + 系统盘序列号等稳定字段 hash；失败则降级为其它稳定硬件/机器标识组合，须可复现）
+- Rust：采集 `machineId`（Windows：MachineGuid + C: 卷序列号 + hostname hash；失败则降级，须可复现）
 - 读/写 `app_data_dir/license.token`；启动：有 token → 主界面，无 → 激活页
-- 激活页：激活码 + 自动带上 machineId → `POST /license/activate` → 成功写 token
-- 基址：`VITE_LICENSE_API_BASE`（打正式包前填公网根地址；现在可不提供）
+- 激活页：只传激活码 `invoke license_activate`；Rust 采集 machineId、`POST /license/activate`、成功写 token
+- 基址：各环境 `.env.*` 的 `VITE_BASE_URL`（须绝对地址）；Rust 编译期注入，运行时同名变量可覆盖；前端读 `productConfig.apiBase`
 - 设置页可选展示「已激活 / 激活码尾号」（不挡首发）
 - 提示文案：他机已绑定 →「该激活码已在其他设备使用，请联系卖家解绑」；同机重装 → 用原码再激活即可取回 token
 

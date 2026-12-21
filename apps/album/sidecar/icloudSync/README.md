@@ -93,7 +93,7 @@ py -3 -m pytest tests/ -v
 
 ## 手测：在线预览探针（`preview_probe`）
 
-用于验证 **未下载原图前** 能否稳定拿到 `thumb` / `medium`（不改抽屉 UI）。需已有 Apple 登录 session（与 CS 同步同一 `session_dir`）。
+用于验证能否按 `size` 拉衍生或 ORIGINAL。`thumb` / `medium` 仍不回落原片；`original` 供灯箱按需预览。需已有 Apple 登录 session（与 CS 同步同一 `session_dir`）。
 
 ```powershell
 cd apps/admin/sidecar/icloudSync
@@ -102,9 +102,10 @@ cd apps/admin/sidecar/icloudSync
 # 2) 探针（可选 dest_path 落盘对比体积）
 '{"cmd":"preview_probe","apple_id":"<id>","session_dir":"<path>","asset_id":"<id>","size":"thumb","dest_path":"E:/tmp/probe_thumb.jpg"}' | py -3 agent.py
 '{"cmd":"preview_probe","apple_id":"<id>","session_dir":"<path>","asset_id":"<id>","size":"medium"}' | py -3 agent.py
+'{"cmd":"preview_probe","apple_id":"<id>","session_dir":"<path>","asset_id":"<id>","size":"original","dest_path":"E:/tmp/probe_original.bin"}' | py -3 agent.py
 ```
 
-成功 `done` 含 `content_type`、`byte_length`；缺衍生版本为 `preview_size_missing`（**不会**回落 ORIGINAL）。体积门禁：`thumb` ≤ 2MiB，`medium` ≤ 8MiB → `preview_too_large`。
+成功 `done` 含 `content_type`、`byte_length`；缺对应版本为 `preview_size_missing`。`thumb` / `medium` **不会**回落 ORIGINAL。体积门禁：`thumb` ≤ 2MiB，`medium` ≤ 8MiB，`original` ≤ 512MiB → `preview_too_large`。
 
 ## Spike / 设计文档
 

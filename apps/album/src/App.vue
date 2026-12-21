@@ -20,7 +20,7 @@ import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { useIcloudSyncBackgroundNotify } from "@/views/album/icloudSync/useIcloudSyncBackgroundAlert";
 import { useSettingsStore } from "@/store/modules/settings";
 import { ensureCsWindowMinInnerSize } from "@/utils/tauri";
-import { FONT_FAMILY, COLOR_PRIMARY, handleThemeStyle } from "@/utils/theme";
+import { FONT_FAMILY, COLOR_PRIMARY, handleThemeStyle, resolvePrimarySeed } from "@/utils/theme";
 
 dayjs.locale("zh-cn");
 
@@ -39,7 +39,7 @@ const showShellChrome = computed(() => route.path !== "/license/activate");
 useIcloudSyncBackgroundNotify();
 
 /** 启动即按 seed 同步 dark map → CSS，避免仅改设置时才写入 */
-handleThemeStyle(settingsStore.theme || COLOR_PRIMARY);
+handleThemeStyle(resolvePrimarySeed(settingsStore.theme || COLOR_PRIMARY));
 
 /**
  * 全局强制暗黑：只传 seed，中性/功能 map 交给 darkAlgorithm 派生
@@ -48,8 +48,9 @@ handleThemeStyle(settingsStore.theme || COLOR_PRIMARY);
 const antdTheme = computed(() => ({
   algorithm: theme.darkAlgorithm,
   token: {
-    colorPrimary: settingsStore.theme || COLOR_PRIMARY,
-    colorInfo: settingsStore.theme || COLOR_PRIMARY,
+    colorPrimary: resolvePrimarySeed(settingsStore.theme || COLOR_PRIMARY),
+    colorInfo: resolvePrimarySeed(settingsStore.theme || COLOR_PRIMARY),
+    colorLink: resolvePrimarySeed(settingsStore.theme || COLOR_PRIMARY),
     borderRadius: 8,
     fontFamily: FONT_FAMILY
   }

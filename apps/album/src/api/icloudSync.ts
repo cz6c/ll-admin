@@ -482,12 +482,22 @@ export function resendIcloudSync2fa() {
 /**
  * 远端 thumb → WebView 可加载的本地协议 URL（Win: http://icloudimg.localhost）
  * 与 QQ qzoneimg / 相册 convertFileSrc 同思路：不经 invoke/base64
- * @note 产品锁定仅 thumb；协议侧拒绝其它 k
+ * @note 列表不再拉 thumb；保留给其它入口。灯箱原图走 `icloudProxiedOriginalSrc`
  */
 export function icloudProxiedThumbSrc(assetId: string): string {
   const id = assetId.trim();
   if (!id) return "";
   return `http://icloudimg.localhost/?id=${encodeURIComponent(id)}&k=thumb`;
+}
+
+/**
+ * 原图预览 URL：协议侧优先本地 dest，否则按需拉云端 ORIGINAL
+ * @note 仅灯箱当前项调用，禁止列表批量请求
+ */
+export function icloudProxiedOriginalSrc(assetId: string): string {
+  const id = assetId.trim();
+  if (!id) return "";
+  return `http://icloudimg.localhost/?id=${encodeURIComponent(id)}&k=original`;
 }
 
 /**

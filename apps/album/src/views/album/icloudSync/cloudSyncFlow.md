@@ -3,7 +3,7 @@
 > **产品目的：** iCloud 空间不够 → **单向同步到本地** → **显式删云腾空间** → 再 **同步到本地**，如此往复。  
 > **职责：** catalog 落库 → 可续传下载 → 抽屉云管理 → 用户显式删云。  
 > **页面：** `album/index.vue` + **`icloudSync/index.vue`** · `icloudSync/components/IcloudSyncFooter` · 双云共用 `album/cloudSync/`（`SyncJobFooter`、`useCloudSyncIntent` 等）· `useIcloudSyncJob`  
-> **UI：** 忙时底栏；意图先行「下载/移除」；宫格四态；抽屉**无灯箱**；`start_job` 可选 `assetIds`  
+> **UI：** 忙时底栏；意图先行「下载/移除」；列表四态 + 行内「查看」灯箱原图；`start_job` 可选 `assetIds`  
 > **实现：** `src-tauri/src/icloud_sync/*` · sidecar · `api/icloudSync.ts`  
 > **前置：** Apple ID 已登录（[loginFlow](./loginFlow.md)）  
 > **不涉及：** `src-tauri/src/album/*`（相册纯本地）；**不做**双向冲突 / 上传 / 本地改动比对。
@@ -30,7 +30,7 @@ flowchart LR
 | 单向 | 只「云 → 本地」；不上传、不比对本地是否被改过 |
 | 单一拉取入口（UI） | 工具栏 **「同步到本地」** = catalog/diff → **全量**入队下载；**「刷新状态」** 只刷新不下载；**「下载」** = 意图先行子集入队（不强制 catalog） |
 | 后端仍拆步 | `start_job` **不** re-catalog；`assetIds` 省略则全量 `cloud_only` 入队，传入则子集；刷新走 `TaskType::Catalog` |
-| 抽屉宫格 | 工具栏 + **在线 thumb 宫格**（无常驻云态 Tab；意图时临时筛 `cloud_only` / `synced`）。进度在**忙时底栏**。下载/移除均为意图先行：点按钮→筛态→勾选/框选→再点执行。删云确认 Modal + 1.5s；不入 job |
+| 抽屉列表 | 工具栏 + **元数据列表**（不铺缩略图；无常驻云态 Tab；意图时临时筛 `cloud_only` / `synced`）。行内「查看」开灯箱：本地 dest 优先，否则按需拉当前项 ORIGINAL。进度在**忙时底栏**。下载/移除均为意图先行：点按钮→筛态→勾选/框选→再点执行。删云确认 Modal + 1.5s；不入 job |
 | 本地排序 | 落盘 `{yyyyMMdd}_{HHmmss}_{id16}.ext` 于 `iCloudSync/<AppleID>/`（**Hidden 项**在 `…/Hidden/` 子目录；本地时区钟面；无原始 stem；换号靠账号子目录隔离），相册按文件名字典序近 Library 拍摄序；schema 无 `index_num` |
 | 删云为腾空间 | 删云是产品主路径之一，不是附属功能 |
 | 显式确认 | 绝不因「已下载」就自动删云；Modal + 1.5s |
@@ -50,7 +50,7 @@ flowchart LR
 | 产品开关 | CS **应用设置 → iCloud 同步 →「一并同步 Hidden 相册」**（`settings.json` → `syncHiddenAlbum`） |
 | catalog | sidecar **双枚举**（library + Hidden 智能相册），**单次 `done` 响应**；Rust **一次** `persist_catalog_delta` / diff |
 | 为何双枚举 | CloudKit 中 Hidden 与 library **互斥查询**，catalog 命令**无法**用单一 `view` 参数一次拉全 |
-| UI | 抽屉**单一宫格**混排（按 `sort_key` / 拍摄时间）；hidden 项左上角 🔒，tooltip 含「隐藏」 |
+| UI | 抽屉**单一列表**混排（按 `sort_key` / 拍摄时间）；hidden 项旁标「隐藏」 |
 | 落盘 | `catalog_scope=hidden` → `{albumRoot}/iCloudSync/<AppleID>/Hidden/`；入库 `media.origin_album=Hidden` |
 | 主相册墙 | 本地 discover 递归扫描相册根，Hidden 子目录文件**自然纳入**时间轴 |
 | 开关 OFF | 不再 catalog / 列表不展示 hidden 行；DB 内已有 hidden 行**保留**；`mark_catalog_deletions` **仅删 library scope** |
@@ -75,11 +75,11 @@ settings.syncHiddenAlbum
 | **下载** | 工具栏；空闲 | 意图先行：筛待下载 → 勾选 → 再点 `start_job(assetIds)`；不强制 catalog |
 | **移除** | 工具栏；空闲 | 意图先行：筛已下载 → 勾选 → 再点；确认 Modal + 1.5s；一次性删云 |
 | **刷新状态** | 工具栏；无未完成任务 | catalog + diff + reconcile，**不**入队下载 |
-| **打开抽屉** | 已登录且无进行中任务 | 先读 SQLite 宫格；**刚在抽屉内登录/换号**后必自动「仅刷新状态」一次；否则仅 **无目录**（`total=0` 或尚无 `lastCatalogAt`）时自动刷新 |
+| **打开抽屉** | 已登录且无进行中任务 | 先读 SQLite 列表；**刚在抽屉内登录/换号**后必自动「仅刷新状态」一次；否则仅 **无目录**（`total=0` 或尚无 `lastCatalogAt`）时自动刷新 |
 | **暂停 / 继续 / 取消** | 忙时底栏 | 与既有 job 控制一致 |
 | **重新开始** | 失败时底栏 | discard → 同步到本地 |
 | **同步 Hidden 相册** | CS 应用设置 | 开关保存到 `syncHiddenAlbum`；下次 catalog /「同步到本地」生效 |
-| **退出登录** | 抽屉标题栏 | 先 pause 运行中 worker → 清 session；**不 discard**；抽屉**内存宫格清空**（SQLite 仍保留，换号/重登后 catalog 再展示） |
+| **退出登录** | 抽屉标题栏 | 先 pause 运行中 worker → 清 session；**不 discard**；抽屉**内存列表清空**（SQLite 仍保留，换号/重登后 catalog 再展示） |
 | **会话失效** | 下载中 auth 失败 | Rust → `paused_session`；**不 discard**；重登后续传 |
 | **换号登录** | 抽屉登录面板换 Apple ID | discard 旧 job + 清前端 jobId |
 
@@ -224,7 +224,7 @@ flowchart LR
 | `icloud_sync_discard_job` | 取消/丢弃任务（`discard_task` 按 task_type 分支） |
 | `icloud_sync_logout` | 清 sidecar + session（**不**清内存 job；换号 discard） |
 | `icloud_sync_get_settings` / `save_settings` | 含 `syncHiddenAlbum` / `syncSharedLibrary`；catalog 带回 `cloudkitUserRecordId` |
-| `icloud_sync_load_assets` | 抽屉云列表（`cloud_state` 筛选；`checkLocalFile=false` 全量轻量元数据；前端虚拟宫格） |
+| `icloud_sync_load_assets` | 抽屉云列表（`cloud_state` 筛选；`checkLocalFile=false` 全量轻量元数据；前端 vxe-table 虚拟滚动） |
 | `icloud_sync_get_cloud_state_summary` | summary 计数（逻辑资产；Live=1） |
 | `icloud_sync_delete_assets` | 一次性删云所选（本机保留） |
 
@@ -313,7 +313,7 @@ icloud catalog delta job {id}: added=… modified=… meta_refresh=… unchanged
 
 | 组件 | 职责 |
 |------|------|
-| `icloudSync/index.vue` | FAB；抽屉宫格 + 意图工具栏；虚拟列表/框选 |
+| `icloudSync/index.vue` | FAB；抽屉 vxe-table 列表 + 意图工具栏 + 原图灯箱；框选 |
 | `useCloudSyncIntent` | 下载/移除意图互斥与按钮文案（与 QQ 共用） |
 | `IcloudSyncFooter` → `SyncJobFooter` | 忙时底栏展示壳 + iCloud 主按钮/暂停/取消 |
 | `useIcloudCloudDeleteRunner` + 抽屉底栏 | 删云进度/结果（只读）；确认仍在 `$feedback.confirm` |
@@ -340,12 +340,12 @@ icloud catalog delta job {id}: added=… modified=… meta_refresh=… unchanged
 
 调试：`pnpm run cs:dev` · `cargo test --lib icloud_sync` · 改 `src-tauri` 后 **`cargo check` 须 0 warnings**（见 `.cursor/rules/rust-tauri.mdc`）
 
-### 在线预览（网格）
+### 在线预览（列表灯箱）
 
-- 协议：`icloudimg`（`http://icloudimg.localhost/?id=<asset_id>&k=thumb`）→ sidecar `preview_probe` **仅 thumb**
-- UI：抽屉仅 thumb 宫格（**无灯箱**；预览走本地相册）；缺衍生不回落 ORIGINAL
-- 删云：网格上仅 `synced` 可勾选；工具栏危险区逻辑不变
-- 缓存：`<appData>/icloud-sync/media-cache`；并发门闩 4
+- 列表不拉 thumb；协议 `icloudimg` `k=original` 仅灯箱当前项
+- 本地 dest 在盘则直接出图：HEIC 转 JPEG；MOV/HEVC 转 H.264。未同步则 sidecar `preview_probe` `size=original` 拉 ORIGINAL
+- `thumb` / `medium` 探针仍不回落 ORIGINAL
+- 缓存：`<appData>/icloud-sync/media-cache`；并发门闩 2
 
 ---
 
@@ -353,7 +353,7 @@ icloud catalog delta job {id}: added=… modified=… meta_refresh=… unchanged
 
 - 「检查新照片」/ `incremental` 同步模式 / sidecar **真增量** catalog（无 native delta API）
 - **Shared Albums / 共享相册**（与 Hidden 智能相册不同 API）
-- 抽屉内灯箱 / 在线 **medium** / 未同步原片预览（产品锁定只做 thumb；大图看本地相册）
+- 列表批量拉 thumb / 在线 **medium**（灯箱只拉当前项 ORIGINAL）
 - diff 层 Live **成对合并判态**（still/mov 分行 classify 即可；列表已合并展示；仅边缘脏数据可能 part 不一致）
 - 任务内 per-file 列表 UI（`list_asset_tasks` 保留供诊断）
 - 双向同步 / 上传 / 本地指纹冲突检测

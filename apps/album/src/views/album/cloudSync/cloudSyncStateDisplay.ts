@@ -20,12 +20,12 @@ export function cloudStateLabel(state: string): string {
 
 /**
  * 云态角标 a-tag color
- * @note success / processing / error 与 Ant Design 语义色一致
+ * @note 待下载用 default，避免满屏 processing；下载中才用 processing（与主色同一支蓝）
  */
 export function cloudStateTagColor(state: string): string {
   const normalized = state === "modified_cloud" ? "cloud_only" : state;
   if (normalized === "synced") return "success";
-  if (normalized === "cloud_only") return "processing";
+  if (normalized === "cloud_only") return "default";
   if (normalized === "downloading") return "processing";
   if (normalized === "download_failed") return "error";
   if (normalized === "sync_skipped") return "default";

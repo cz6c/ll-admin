@@ -1,16 +1,17 @@
 /**
- * @apps/admin 全局颜色 / 字族 / 运动 token（单一事实源）
+ * @apps/album 全局颜色 / 字族 / 运动 token（单一事实源）
  *
  * 对齐 Ant Design 5 `darkAlgorithm` 中性派生（seed: colorBgBase=#000, colorTextBase=#fff）：
  * 字色 alpha 0.85/0.65/0.45/0.25；面色 #000 / #141414 / #1f1f1f；边框 #424242 / #303030。
- * 功能色取 dark map（非浅色盘原色）；主色 seed 仍为 #1688ff，运行时由 darkAlgorithm 派生后写入 CSS。
+ * 功能色取 dark map（非浅色盘原色）；主色 seed 为近黑底上的克制蓝 #5B8CFF，info 与 primary 同 seed，
+ * 运行时由 darkAlgorithm 派生后写入 CSS。链接、查看、信息提示都走这一支蓝，避免再出现第二套主题色。
  *
  * 用法：antd 组件走 ConfigProvider；业务 SCSS/Uno 用 `--color-*`；改主题只动本文件 + `utils/theme.ts`。
  */
-/* 主色 seed（与 uni --wot-primary-6 对齐；暗黑 map 由算法派生） */
-$--color-primary-seed: #1688ff;
-/* darkAlgorithm map（seed=#1688ff 时）——静态默认，运行时 handleThemeStyle 会覆盖 */
-$--color-primary: #1677dc;
+/* 主色 seed（相册独立，不再与 uni --wot-primary-6 绑定；暗黑 map 由算法派生） */
+$--color-primary-seed: #5b8cff;
+/* darkAlgorithm map（seed=#5B8CFF 时）——静态默认，运行时 handleThemeStyle 会覆盖 */
+$--color-primary: #507adc;
 $--bg-color: #141414; /* colorBgContainer */
 $--fill-color: #000000; /* colorBgLayout */
 $--border-color: #424242; /* colorBorder */
@@ -25,7 +26,7 @@ $--color-text-disabled: rgba(255, 255, 255, 0.25);
 $--color-success: #49aa19;
 $--color-warning: #d89614;
 $--color-error: #dc4446;
-$--color-info: #1677dc;
+$--color-info: #507adc;
 
 /**
  * 正文字体：Ant Design 5 系统栈 + 中文兜底（PingFang / 微软雅黑）
@@ -41,7 +42,7 @@ $--font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Lib
 :root {
   /* —— 品牌 / 中性面（antd dark map） —— */
   --color-primary: #{$--color-primary};
-  --color-primary-bg: #111c2c;
+  --color-primary-bg: #181d2c;
   --bg-color: #{$--bg-color};
   --fill-color: #{$--fill-color};
   --border-color: #{$--border-color};
@@ -73,7 +74,7 @@ $--font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Lib
   --color-error-bg: #2c1618;
   --color-error-text: #e86e6b;
   --color-info: #{$--color-info};
-  --color-info-bg: #111c2c;
+  --color-info-bg: #181d2c;
 
   /* —— 遮罩 / 浮层 —— */
   --color-bg-mask: rgba(0, 0, 0, 0.45);
@@ -82,8 +83,8 @@ $--font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Lib
   --color-overlay-hover: rgba(255, 255, 255, 0.08);
   --color-overlay-active: rgba(255, 255, 255, 0.12);
 
-  /* —— CS 顶栏 —— */
-  --cs-bar-bg: #1f2329;
+  /* —— CS 顶栏：与壳层同为近黑，细边分割；蓝只留给主按钮 —— */
+  --cs-bar-bg: var(--color-bg-layout);
   --cs-bar-border: rgba(255, 255, 255, 0.08);
   --cs-win-close: #e81123;
   --cs-win-close-hover: #c50f1f;

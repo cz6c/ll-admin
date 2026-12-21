@@ -1151,9 +1151,17 @@ def test_preview_probe_mock_returns_byte_stats() -> None:
     assert ev["byte_length"] == 12_345
 
 
-def test_preview_probe_rejects_invalid_size() -> None:
+def test_preview_probe_mock_original_returns_byte_stats() -> None:
     agent = _load_agent(mock=True)
     ev = agent._dispatch({"cmd": "preview_probe", "asset_id": "A1", "size": "original"})
+    assert ev["type"] == "done"
+    assert ev["size"] == "original"
+    assert ev["byte_length"] == 456_789
+
+
+def test_preview_probe_rejects_invalid_size() -> None:
+    agent = _load_agent(mock=True)
+    ev = agent._dispatch({"cmd": "preview_probe", "asset_id": "A1", "size": "huge"})
     assert ev["type"] == "error"
     assert ev["code"] == "invalid_request"
 

@@ -156,7 +156,8 @@ function onPreviewVisibleChange(vis: boolean) {
     justify-content: center;
     width: 100%;
     height: 100%;
-    background: var(--fill-color);
+    /* 相册内容图加载底与缩略图同层，避免宫格里出现纯黑井 */
+    background: var(--color-bg-elevated);
 
     img {
       width: 100%;

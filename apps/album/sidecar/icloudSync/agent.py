@@ -163,6 +163,8 @@ _PHOTO_URL_REFRESH_LOCK = threading.Lock()
 PREVIEW_PROBE_MAX_BYTES = {
     "thumb": 2 * 1024 * 1024,
     "medium": 8 * 1024 * 1024,
+    # 灯箱按需原图/原片；视频原片常大于展示体积，由宿主转码后再给 WebView
+    "original": 512 * 1024 * 1024,
 }
 
 
@@ -1845,25 +1847,26 @@ def _handle_download(cmd: dict[str, Any]) -> dict[str, Any]:
 
 def _handle_preview_probe(cmd: dict[str, Any]) -> dict[str, Any]:
     """
-    在线预览探针：按 asset_id 拉 thumb/medium 衍生流（不回落 ORIGINAL）。
+    在线预览探针：thumb/medium 拉衍生流；original 拉 ORIGINAL（灯箱按需）。
 
-    @note 阶段 B 手测命令；可选 dest_path 落盘。成功返回 content_type / byte_length。
+    @note 可选 dest_path 落盘。成功返回 content_type / byte_length。
+    @note thumb/medium 仍不回落 ORIGINAL，避免列表误拉原片。
     """
     asset_id = str(cmd.get("asset_id", "")).strip()
     size = str(cmd.get("size", "")).strip().lower()
     dest_path = str(cmd.get("dest_path", "")).strip()
 
-    if size not in ("thumb", "medium"):
+    if size not in ("thumb", "medium", "original"):
         return error_event(
             "preview_probe",
             CODE_INVALID_REQUEST,
-            "size must be thumb or medium",
+            "size must be thumb, medium, or original",
         )
     if not asset_id:
         return error_event("preview_probe", CODE_INVALID_REQUEST, "asset_id is required")
 
     if _is_mock_mode():
-        mock_bytes = 12_345 if size == "thumb" else 98_765
+        mock_bytes = 12_345 if size == "thumb" else (98_765 if size == "medium" else 456_789)
         payload: dict[str, Any] = {
             "asset_id": asset_id,
             "size": size,
@@ -1892,7 +1895,12 @@ def _handle_preview_probe(cmd: dict[str, Any]) -> dict[str, Any]:
                     f"asset not found: {asset_id}",
                 )
             try:
-                response = ipd_photos.ipd_preview_response_with_retry(api, photo, size)
+                if size == "original":
+                    kind, _live = ipd_photos.ipd_media_kind(photo)
+                    part = "video" if kind == "video" else "still"
+                    response = ipd_photos.ipd_download_response_with_retry(api, photo, part)
+                else:
+                    response = ipd_photos.ipd_preview_response_with_retry(api, photo, size)
                 byte_length, content_type = _consume_preview_stream(
                     response,
                     dest_path=dest_path,
@@ -1911,7 +1919,7 @@ def _handle_preview_probe(cmd: dict[str, Any]) -> dict[str, Any]:
                 return error_event("preview_probe", CODE_INVALID_REQUEST, str(exc)[:500])
             except RuntimeError as exc:
                 message = str(exc)
-                if "preview size missing" in message:
+                if "preview size missing" in message or "original version missing" in message:
                     return error_event(
                         "preview_probe",
                         CODE_PREVIEW_SIZE_MISSING,

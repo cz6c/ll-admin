@@ -9,6 +9,7 @@ import { collectMediaUnderDir, type AlbumDirIndex, type AlbumRelDir } from "./al
 import type { AlbumFilePlacement } from "./albumFileLayout";
 import type { MediaFile } from "./types";
 import { MIN_MARQUEE_PX, useMarqueeDrag, type MarqueeBox } from "./useMarqueeDrag";
+import { offsetMarqueeBoxByScroll } from "./vxeTableMarqueeHost";
 import type { AlbumSelectIntent } from "./useAlbumGridSelect";
 
 export type { AlbumSelectIntent };
@@ -118,6 +119,22 @@ export function useAlbumFileSelect(
     selectedKeys.value = next;
   }
 
+  /**
+   * 表头全选：勾上当前层全部文件夹/文件；取消则清空本层勾选
+   * @param checked 表头 checkbox 目标态
+   */
+  function setCwdAllSelected(checked: boolean) {
+    if (!intent.value) return;
+    if (!checked) {
+      selectedKeys.value = new Set();
+      return;
+    }
+    const next = new Set<string>();
+    for (const folder of cwdFolders.value) next.add(dirKey(folder.relPath));
+    for (const file of cwdFiles.value) next.add(fileKey(file.path));
+    selectedKeys.value = next;
+  }
+
   /** 批量删除后：去掉已删文件键；文件夹展开后若无剩余媒体则去掉文件夹键 */
   function removePaths(paths: string[]) {
     if (paths.length === 0 || selectedKeys.value.size === 0) return;
@@ -176,6 +193,18 @@ export function useAlbumFileSelect(
   watch([cwdFolders, cwdFiles], pruneToCwd);
 
   let snapshot: Set<string> | null = null;
+  /** 框选期间宿主；表体既滚又当 frame 时要把视口坐标加上 scroll */
+  let marqueeHost: AlbumFileSelectHost | null = null;
+
+  /**
+   * vxe 表体同时是 scrollEl 与 canvasEl：选框是视口坐标，placements 是内容坐标
+   * 图库宫格仍用内层 canvas，不走这条
+   */
+  function contentMarqueeBox(box: MarqueeBox): MarqueeBox {
+    const host = marqueeHost;
+    if (!host || host.canvasEl !== host.scrollEl) return box;
+    return offsetMarqueeBoxByScroll(box, host.scrollEl);
+  }
 
   /** 框选同级项并入：文件夹 / 文件各记自己的键 */
   function applyMarquee(box: MarqueeBox) {
@@ -184,9 +213,10 @@ export function useAlbumFileSelect(
       if (snapshot) selectedKeys.value = new Set(snapshot);
       return;
     }
+    const hitBox = contentMarqueeBox(box);
     const next = new Set(snapshot ?? []);
-    const boxRight = box.left + box.width;
-    const boxBottom = box.top + box.height;
+    const boxRight = hitBox.left + hitBox.width;
+    const boxBottom = hitBox.top + hitBox.height;
     for (const item of placements.value) {
       if (item.left >= boxRight || item.left + item.width <= box.left) continue;
       if (item.top >= boxBottom || item.top + item.height <= box.top) continue;
@@ -209,11 +239,13 @@ export function useAlbumFileSelect(
     onEnd(committed) {
       if (!committed && snapshot) selectedKeys.value = new Set(snapshot);
       snapshot = null;
+      marqueeHost = null;
     }
   });
 
   function onPointerDown(event: PointerEvent, host: AlbumFileSelectHost) {
     if (!intent.value) return;
+    marqueeHost = host;
     onMarqueePointerDown(event, { scrollEl: host.scrollEl, frameEl: host.canvasEl });
   }
 
@@ -229,6 +261,7 @@ export function useAlbumFileSelect(
     exitIntent,
     togglePath,
     toggleFolder,
+    setCwdAllSelected,
     removePaths,
     remapPaths,
     onPointerDown,

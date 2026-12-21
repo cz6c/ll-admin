@@ -10,7 +10,7 @@ pub mod copy_save;
 mod exif_write;
 pub(crate) mod ffmpeg;
 mod fs_delete;
-mod heic_decode;
+pub(crate) mod heic_decode;
 mod scan_state;
 mod scanner;
 pub(crate) mod settings;

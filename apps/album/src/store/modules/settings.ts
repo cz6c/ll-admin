@@ -1,13 +1,13 @@
 import { defineStore } from "pinia";
-import { COLOR_PRIMARY, handleThemeStyle, toggleClass } from "@/utils/theme";
+import { COLOR_PRIMARY, handleThemeStyle, resolvePrimarySeed, toggleClass } from "@/utils/theme";
 import { WebStorage } from "@/utils/storage";
 
 const layoutSetting = new WebStorage("localStorage").getItem("layout-setting") || {};
 
 export const useSettingsStore = defineStore("settings", {
   state: () => ({
-    // 默认主色与 uni --wot-primary-6 一致；本机若已存 layout-setting.theme 仍以缓存为准
-    theme: layoutSetting.theme === undefined ? COLOR_PRIMARY : layoutSetting.theme,
+    // 默认主色为近黑底上的克制蓝；缓存里若仍是旧 seed，启动时升级
+    theme: resolvePrimarySeed(layoutSetting.theme === undefined ? COLOR_PRIMARY : String(layoutSetting.theme)),
     greyVal: layoutSetting.greyVal === undefined ? false : layoutSetting.greyVal, // 灰色模式
     weakVal: layoutSetting.weakVal === undefined ? false : layoutSetting.weakVal, // 色弱模式
     tagsView: layoutSetting.tagsView === undefined ? true : layoutSetting.tagsView, // 是否显示 tagsView

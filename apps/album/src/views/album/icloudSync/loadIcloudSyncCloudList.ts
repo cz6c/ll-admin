@@ -1,7 +1,7 @@
 /**
  * iCloud 抽屉云资产列表（应用层）
  * 职责：invoke 取 raw 行 → 合并 Live → 展示用 rowKey；total 兜底扣减同页 mov
- * 适用：icloudSync/index.vue 宫格与虚拟列表（勿从 api/icloudSync 再引入）
+ * 适用：icloudSync/index.vue 虚拟列表（勿从 api/icloudSync 再引入）
  */
 
 import { loadIcloudSyncAssets } from "@/api/icloudSync";

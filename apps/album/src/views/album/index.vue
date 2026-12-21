@@ -1,13 +1,15 @@
 <!--
   相册主页 — 图库 / 文件资源双模式
-  职责：扫描根目录；图库模式按日宫格+图库筛+年份轴；文件模式面包屑+当前目录文件夹/媒体；两模式可切换
+  职责：扫描根目录；图库模式按日宫格+图库筛+年份轴；文件模式面包屑+当前目录列表；两模式可切换
   主流程：discover 全库 → 图库筛（仅图库模式）→ 宫格挂最新年或 cwd 列表；
+  首启：未设根目录时先选保存目录，再打开左下角 iCloud 下载；同步完成后可回到图库查看
   右键：在资源管理器中显示（改拍摄时间 / 批量删本地 / Qzone 入口已摘，代码保留）
 -->
 <script setup lang="ts">
 import $feedback from "@/utils/feedback";
 import { dateUtil } from "@llcz/common";
-import { getAlbumSettings, revealAlbumInExplorer } from "@/api/album";
+import { open } from "@tauri-apps/plugin-dialog";
+import { getAlbumSettings, revealAlbumInExplorer, saveAlbumSettings } from "@/api/album";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
 import AlbumThumbCard from "./components/AlbumThumbCard.vue";
@@ -215,6 +217,32 @@ async function openAlbumSettingsFromEmpty() {
   });
 }
 
+/**
+ * 首启直接选保存目录并扫描，不必先翻设置里的 Hidden / 共享图库
+ * @note 非桌面端没有目录对话框，仍走设置弹窗
+ */
+async function pickAlbumRootFromEmpty() {
+  if (!inTauri) {
+    await openAlbumSettingsFromEmpty();
+    return;
+  }
+  try {
+    const selected = await open({ directory: true, multiple: false, title: "选择保存目录" });
+    if (typeof selected !== "string" || !selected.trim()) return;
+    await saveAlbumSettings({ rootDir: selected.trim() });
+    await loadSettings();
+    if (rootDir.value) await scan();
+  } catch (e) {
+    $feedback.message.error(e instanceof Error ? e.message : String(e) || "保存目录失败");
+  }
+}
+
+/** 同步结束后回到图库：先扫盘，再切到宫格浏览 */
+async function onViewGalleryFromSync() {
+  viewMode.value = "gallery";
+  if (rootDir.value) await scan();
+}
+
 // ===== 按日分组虚拟滚动：只挂已加载年份；边缘再扩邻年 =====
 const scrollEl = ref<HTMLElement | null>(null);
 const galleryVirtualScroll = useVirtualScrollViewport(scrollEl);
@@ -286,6 +314,7 @@ const {
   onGalleryDragStart,
   toggleFilePath,
   toggleFolder,
+  setCwdAllSelected,
   onFilePointerDown,
   onFileDragStart
 } = useAlbumModeSelect({
@@ -362,6 +391,11 @@ function onFileToggle(file: MediaFile) {
 
 function onFileToggleFolder(relPath: string) {
   toggleFolder(relPath);
+}
+
+/** 文件列表表头全选：写入当前层全部文件夹/文件键 */
+function onFileCheckAll(checked: boolean) {
+  setCwdAllSelected(checked);
 }
 
 function onFileBrowserPointerDown(event: PointerEvent, host: { scrollEl: HTMLElement; canvasEl: HTMLElement }) {
@@ -451,9 +485,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="album-page">
-    <a-result v-if="!rootDir && !loading" status="info" title="未设置相册根目录" class="state-panel">
+    <a-result v-if="!rootDir && !loading" status="info" title="先选保存目录" class="state-panel">
+      <template #subTitle>照片会保存到这个目录。选好后打开左下角云朵，登录 iCloud 即可下载。</template>
       <template #extra>
-        <a-button type="primary" @click="openAlbumSettingsFromEmpty">前往设置</a-button>
+        <a-space>
+          <a-button type="primary" @click="pickAlbumRootFromEmpty">选择保存目录</a-button>
+          <a-button @click="openAlbumSettingsFromEmpty">更多设置</a-button>
+        </a-space>
       </template>
     </a-result>
 
@@ -469,7 +507,12 @@ onBeforeUnmount(() => {
       </template>
     </a-result>
 
-    <a-empty v-else-if="groups.length === 0" description="未找到媒体文件" class="state-panel" />
+    <a-empty v-else-if="groups.length === 0" class="state-panel">
+      <template #description>
+        <p>这个目录里还没有照片。</p>
+        <p>打开左下角云朵，登录 iCloud 后即可下载。</p>
+      </template>
+    </a-empty>
 
     <div v-else class="album-layout">
       <main class="album-main">
@@ -562,6 +605,7 @@ onBeforeUnmount(() => {
           @reveal="onRevealInExplorer"
           @toggle-file="onFileToggle"
           @toggle-folder="onFileToggleFolder"
+          @check-all="onFileCheckAll"
           @pointer-down="onFileBrowserPointerDown"
           @drag-start="onFileDragStart"
         />
@@ -577,7 +621,7 @@ onBeforeUnmount(() => {
       @erased-saved="onErasedSaved"
     />
 
-    <AlbumIcloudSync />
+    <AlbumIcloudSync @view-gallery="onViewGalleryFromSync" />
 
     <DuplicateCleanupModal v-model:open="duplicateModalOpen" @deleted="onDuplicatesDeleted" />
   </div>
@@ -588,7 +632,8 @@ onBeforeUnmount(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--bg-color);
+  /* 图库画布用壳层近黑，照片缩略图靠浮层灰托起，避免整页炭灰底 */
+  background: var(--fill-color);
 }
 
 .album-layout {
@@ -697,6 +742,16 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+
+  :deep(.ant-empty-description) p {
+    margin: 0;
+  }
+
+  /* 空态引导是主文案，用 secondary；antd 默认 description/subtitle 偏 tertiary，大面积黑底上会沉下去 */
+  :deep(.ant-empty-description),
+  :deep(.ant-result-subtitle) {
+    color: var(--color-text-secondary);
+  }
 }
 
 .state-loading {

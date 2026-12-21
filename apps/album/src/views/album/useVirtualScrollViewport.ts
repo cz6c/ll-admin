@@ -1,7 +1,7 @@
 /**
  * 相册类绝对坐标虚拟滚动视口
  * 职责：useElementSize + useScroll、clientHeight 兜底、DOM 重挂后 syncViewport
- * 适用：album/index 图库、AlbumFileBrowser、icloudSync 宫格
+ * 适用：album/index 图库宫格
  */
 
 import { useElementSize, useScroll } from "@vueuse/core";

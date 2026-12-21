@@ -1,7 +1,7 @@
 /**
- * iCloud 同步抽屉宫格虚拟布局
- * 职责：全量元数据铺绝对坐标，按可视区切片；框选按几何命中 rowKey
- * 适用：IcloudSyncFab（方案 3：全量轻量元数据 + 虚拟 DOM）
+ * iCloud 同步抽屉列表行坐标
+ * 职责：全量元数据铺绝对坐标；框选按几何命中 rowKey
+ * 适用：icloudSync/index.vue（列表渲染由 vxe-table 负责；列表不拉缩略图）
  */
 
 import { sliceVisibleByBounds } from "../virtualPlacementSlice";
@@ -11,6 +11,12 @@ export const ICLOUD_CLOUD_GRID = {
   minCell: 112,
   gap: 8,
   bufferRows: 3
+} as const;
+
+/** 抽屉列表行高；不铺缩略图，只挂字段 */
+export const ICLOUD_CLOUD_LIST = {
+  rowHeight: 48,
+  bufferRows: 8
 } as const;
 
 export interface IcloudCloudPlacement<T = { rowKey: string }> {
@@ -71,6 +77,31 @@ export function buildIcloudCloudLayout<T extends { rowKey: string }>(
   const rowCount = Math.ceil(rows.length / cols);
   const totalHeight = rowCount > 0 ? rowCount * cellSize + (rowCount - 1) * gap : 0;
   return { placements, totalHeight, cols, cellSize };
+}
+
+/**
+ * 全量行 → 单列列表绝对坐标
+ * @param width 列表可用宽度
+ */
+export function buildIcloudCloudListLayout<T extends { rowKey: string }>(
+  rows: T[],
+  width: number,
+  rowHeight = ICLOUD_CLOUD_LIST.rowHeight
+): IcloudCloudLayout<T> {
+  const cellSize = rowHeight;
+  if (rows.length === 0 || width <= 0 || rowHeight <= 0) {
+    return { placements: [], totalHeight: 0, cols: 1, cellSize };
+  }
+  const placements: IcloudCloudPlacement<T>[] = rows.map((row, i) => ({
+    row,
+    rowKey: row.rowKey,
+    left: 0,
+    top: i * rowHeight,
+    width,
+    height: rowHeight,
+    index: i
+  }));
+  return { placements, totalHeight: rows.length * rowHeight, cols: 1, cellSize };
 }
 
 /**

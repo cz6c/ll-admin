@@ -13,7 +13,13 @@ export const FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"';
 
 /** 品牌主色 seed（settings / ConfigProvider）；暗黑界面实际用色为算法派生 map */
-export const COLOR_PRIMARY = "#1688ff";
+export const COLOR_PRIMARY = "#5B8CFF";
+
+/**
+ * 历史主色 seed：admin/uni 工具蓝，以及上一版相册青蓝
+ * 本机若仍缓存这些值，启动时升级到当前 seed，避免旧 localStorage 盖掉新主题
+ */
+export const COLOR_PRIMARY_LEGACY_SEEDS = ["#1688ff", "#2b8cff"] as const;
 
 /** darkAlgorithm 中性字色（seed textBase=#fff） */
 export const COLOR_TEXT = "rgba(255, 255, 255, 0.85)";
@@ -30,7 +36,7 @@ export const COLOR_BG_ELEVATED = "#1f1f1f";
 export const COLOR_BORDER = "#424242";
 
 /**
- * 功能色：darkAlgorithm map（seed=#1688ff 时的静态默认）
+ * 功能色：darkAlgorithm map（primary / info 同 seed=#5B8CFF 时的静态默认）
  * HOVER 取 *TextHover（偏亮），供 ECharts 渐变第二色，勿用算法里偏暗的 *Hover
  */
 export const COLOR_SUCCESS = "#49aa19";
@@ -39,7 +45,8 @@ export const COLOR_WARNING = "#d89614";
 export const COLOR_WARNING_HOVER = "#e8b339";
 export const COLOR_ERROR = "#dc4446";
 export const COLOR_ERROR_HOVER = "#e86e6b";
-export const COLOR_INFO = "#1677dc";
+/** 信息色与主色同一支蓝；链接（colorLink 默认跟 info）因此与主按钮同色 */
+export const COLOR_INFO = "#507adc";
 export const COLOR_NEUTRAL = "#8c8c8c";
 export const COLOR_NEUTRAL_BG = "#bfbfbf";
 export const COLOR_NEUTRAL_BORDER = "#d9d9d9";
@@ -56,11 +63,22 @@ export function toggleClass(flag: boolean, clsName: string, target?: HTMLElement
 }
 
 /**
+ * 将历史主色升级为当前相册主色；其它已存 seed 原样保留
+ * @param primarySeed 可能来自 layout-setting.theme 的主色
+ */
+export function resolvePrimarySeed(primarySeed?: string) {
+  const trimmed = primarySeed?.trim() || COLOR_PRIMARY;
+  const raw = trimmed.toLowerCase();
+  return COLOR_PRIMARY_LEGACY_SEEDS.some(seed => seed === raw) ? COLOR_PRIMARY : trimmed;
+}
+
+/**
  * 用 darkAlgorithm 把 seed 主色展开为 map，写入 CSS 变量（与 antd 组件同盘）
  * @param primarySeed 品牌主色 seed（settings.theme）
+ * @note colorInfo 与主色同 seed，避免「查看」等 link 再走出第二套青色
  */
 export function handleThemeStyle(primarySeed: string) {
-  const seed = primarySeed?.trim() || COLOR_PRIMARY;
+  const seed = resolvePrimarySeed(primarySeed);
   const map = antdTheme.darkAlgorithm({
     ...antdTheme.defaultSeed,
     colorPrimary: seed,
@@ -75,7 +93,7 @@ export function handleThemeStyle(primarySeed: string) {
   set("--color-primary", map.colorPrimary);
   set("--color-primary-bg", map.colorPrimaryBg);
   set("--color-info", map.colorInfo);
-  set("--color-info-bg", map.colorPrimaryBg);
+  set("--color-info-bg", map.colorInfoBg);
   set("--color-success", map.colorSuccess);
   set("--color-success-bg", map.colorSuccessBg);
   set("--color-success-text", map.colorSuccessTextHover);

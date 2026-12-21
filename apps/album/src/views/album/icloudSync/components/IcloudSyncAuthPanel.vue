@@ -351,6 +351,7 @@ onBeforeUnmount(() => {
             :placeholder="rememberMe ? '已记住时可自动填入' : 'Apple ID 密码'"
             autocomplete="current-password"
             :disabled="need2fa || loggingIn || loading"
+            @keydown.enter="onLogin"
           />
         </a-form-item>
         <a-form-item class="form-item-tight remember-item">

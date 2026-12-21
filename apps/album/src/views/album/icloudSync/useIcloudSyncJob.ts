@@ -172,7 +172,7 @@ function _useIcloudSyncJob() {
       paused_session: "已暂停（需重新登录）",
       paused_user: "已暂停",
       done: "已完成",
-      failed: "失败"
+      failed: "下载失败"
     };
     return jobStatus.value ? map[jobStatus.value] : "—";
   });
@@ -189,7 +189,7 @@ function _useIcloudSyncJob() {
       return "下载完成";
     }
     if (isFailed.value) {
-      return "失败";
+      return "下载失败";
     }
     if (isCataloging.value) {
       return "正在刷新…";
@@ -254,24 +254,24 @@ function _useIcloudSyncJob() {
     return "";
   });
 
-  /** FAB 浮动触发区派生状态：图标/颜色/标签/进度/呼吸动效 */
+  /** FAB：同步任务才给百分比；catalog/完成/失败保持云朵，进度细节留给底栏 */
   const fabState = computed(() => {
     if (!isLoggedIn.value) {
       return { icon: "cloud" as const, color: "default" as const, label: "登录", percent: 0, breathing: false };
     }
     if (isCataloging.value) {
       const label = isCatalogTask.value ? "刷新中" : "扫描中";
-      return { icon: "cloud" as const, color: "processing" as const, label, percent: 0, breathing: true };
+      return { icon: "cloud" as const, color: "default" as const, label, percent: 0, breathing: false };
     }
-    if (isRunning.value) {
+    if (isSyncTask.value && (jobStatus.value === "running" || starting.value)) {
       return { icon: "cloud" as const, color: "processing" as const, label: `${progressPercent.value}%`, percent: progressPercent.value, breathing: false };
     }
-    if (isPaused.value) {
-      return { icon: "pause" as const, color: "warning" as const, label: "已暂停", percent: progressPercent.value, breathing: false };
+    if (isSyncTask.value && isPaused.value) {
+      return { icon: "cloud" as const, color: "warning" as const, label: "已暂停", percent: progressPercent.value, breathing: false };
     }
     if (isFailed.value) {
       return {
-        icon: "warning" as const,
+        icon: "cloud" as const,
         color: "error" as const,
         label: progress.value.failed > 0 ? `失败 ${progress.value.failed}` : "失败",
         percent: 0,
@@ -279,7 +279,7 @@ function _useIcloudSyncJob() {
       };
     }
     if (isDone.value) {
-      return { icon: "check" as const, color: "success" as const, label: `${progress.value.done} 张`, percent: 100, breathing: false };
+      return { icon: "cloud" as const, color: "success" as const, label: `${progress.value.done} 张`, percent: 0, breathing: false };
     }
     return { icon: "cloud" as const, color: "default" as const, label: "下载", percent: 0, breathing: false };
   });

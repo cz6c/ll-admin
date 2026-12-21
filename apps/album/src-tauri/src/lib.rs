@@ -3,6 +3,7 @@
 //! 适用：云相册备份助手 CS（Win x64）
 
 mod album;
+mod api_base;
 mod app_settings;
 mod icloud_sync;
 mod license;
@@ -59,6 +60,7 @@ pub fn run() {
       app_settings::app_settings_get,
       app_settings::app_settings_save,
       license::license_get_state,
+      license::license_activate,
       license::license_save_token,
       license::license_clear_token,
       album::album_get_settings,

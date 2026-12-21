@@ -59,6 +59,7 @@ export function useAlbumModeSelect(options: UseAlbumModeSelectOptions) {
     exitIntent: exitFileIntent,
     togglePath: toggleFilePath,
     toggleFolder,
+    setCwdAllSelected,
     removePaths: removeFilePaths,
     remapPaths: remapFilePaths,
     onPointerDown: onFilePointerDown,
@@ -120,6 +121,7 @@ export function useAlbumModeSelect(options: UseAlbumModeSelectOptions) {
     onGalleryDragStart,
     toggleFilePath,
     toggleFolder,
+    setCwdAllSelected,
     onFilePointerDown,
     onFileDragStart
   };

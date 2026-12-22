@@ -56,6 +56,10 @@ export type UserVo = BaseResponse & {
   userName: string;
   nickName: string;
   userType: string;
+  /** 登录类型：admin 后台 / weixin 微信 / album 相册激活 */
+  loginType: string;
+  /** 微信 openid；非微信用户为空 */
+  openid?: string | null;
   email: string;
   phonenumber: string;
   sex: string;

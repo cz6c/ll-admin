@@ -1,7 +1,7 @@
 <!--
   iCloud 同步模块入口（原 IcloudSyncFab）
   职责：相册左下固定 FAB；抽屉工具栏 + 列表四态；意图先行（下载/移除）；忙时底栏进度
-  主流程：hydrate → FAB → 工具栏（批量下载 / 移除 + 文件名搜索 + 刷新）→ 列表；查看打开原图灯箱
+  主流程：hydrate → FAB → 工具栏（批量下载 / 移除 + 早于某日筛选 + 文件名搜索 + 刷新）→ 列表；查看打开原图灯箱
   意图：点功能 → 筛态 → checkbox/框选 → 再点执行；成功不自动退出；其它意图按钮禁用须先取消；删云失败项保留勾选
   同步完成：底栏可去图库查看；有失败项时可按上次入队 id 重试（任务结束后失败行会回到待下载）
   @note 方案 3：全量轻量元数据进内存；列表用 vxe-table 虚拟滚动；框选按几何命中全量 placements；列表不拉缩略图
@@ -24,7 +24,6 @@ import type { VxeTableEvents, VxeTableInstance } from "vxe-table";
 import {
   deleteIcloudSyncAssets,
   formatIcloudSyncError,
-  getIcloudSyncSettings,
   getIcloudSyncCloudStateSummary,
   isIcloudSessionAuthFailure,
   ICLOUD_SYNC_CLOUD_DELETE_PROGRESS_EVENT,
@@ -40,9 +39,10 @@ import {
   cloudStateTooltip,
   type IcloudSyncCloudListRow
 } from "./icloudSyncCloudList";
-import { isIcloudRemoveRecentYearProtected } from "./icloudRemoveRecentFilter";
+import { isIcloudCaptureBeforeDay } from "./icloudCaptureBeforeFilter";
 import $feedback from "@/utils/feedback";
-import dayjs from "dayjs";
+import { dateUtil } from "@llcz/common";
+import dayjs, { type Dayjs } from "dayjs";
 import { useDebounceFn, useElementSize, useThrottleFn } from "@vueuse/core";
 import { useIcloudSyncJob } from "./useIcloudSyncJob";
 import { isTauri } from "@/utils/tauri";
@@ -106,6 +106,19 @@ const loadingCloud = ref(false);
 /** 文件名搜索框；真正请求用 applied，避免每个按键都拉全量 */
 const filenameKeyword = ref("");
 const filenameKeywordApplied = ref("");
+/** 只展示早于该日 00:00 的项；null 为不按时间筛 */
+const captureBeforeDate = ref<Dayjs | null>(null);
+
+/** 日期控件与 @llcz/common 各带一份 dayjs，交给控件时断言 */
+function asPickerDay(value: ReturnType<typeof dateUtil>): Dayjs {
+  return value as unknown as Dayjs;
+}
+
+/** DatePicker 快捷：一年前 / 半年前（写入对应日，列表仍按「早于该日」筛） */
+const captureBeforePresets = computed(() => [
+  { label: "一年前", value: asPickerDay(dateUtil().subtract(1, "year").startOf("day")) },
+  { label: "半年前", value: asPickerDay(dateUtil().subtract(6, "month").startOf("day")) }
+]);
 /** 最近一次勾选下载的 assetId；任务结束后失败行回到待下载，重试仍按这批 id 入队 */
 const LAST_DOWNLOAD_IDS_KEY = "icloudSync.lastDownloadAssetIds";
 const lastDownloadAssetIds = ref<string[]>(readLastDownloadAssetIds());
@@ -158,8 +171,6 @@ function onDismissSyncFooter() {
   footerSessionActive.value = false;
   if (deleteRunner.phase.value === "done") deleteRunner.reset();
 }
-/** 批量下载/移除时跳过近一年内资源（icloud-sync/settings.json · batchRemoveSkipRecentYear） */
-const batchRemoveSkipRecentYear = ref(false);
 const cloudSelectedKeys = ref<string[]>([]);
 /** 勾选 row 快照（按 id；vxe 虚拟滚动下 DOM 不全） */
 const cloudSelectedRowsByKey = ref(new Map<string, CloudListDisplayRow>());
@@ -240,19 +251,9 @@ const cloudListState = computed<IcloudSyncCloudStateFilter>(() => {
   return "all";
 });
 
-async function refreshIcloudRecentYearGuard() {
-  try {
-    const settings = await getIcloudSyncSettings();
-    batchRemoveSkipRecentYear.value = settings.batchRemoveSkipRecentYear === true;
-  } catch {
-    batchRemoveSkipRecentYear.value = false;
-  }
-}
-
 /** 当前意图下该行是否可勾选 */
 function canSelectCloudRow(row: CloudListDisplayRow): boolean {
   if (!canManageCloudSpace.value || !intent.value) return false;
-  if (batchRemoveSkipRecentYear.value && isIcloudRemoveRecentYearProtected(row)) return false;
   const state = cloudListDisplayState(row);
   if (intent.value === "delete") return state === "synced";
   // 下载意图：待下载；失败行若仍在列表（活跃 job 外通常已回 cloud_only）也可勾
@@ -316,10 +317,6 @@ function closeCloudPreview() {
 function onCloudCellClick(row: CloudListDisplayRow) {
   if (!intent.value) return;
   if (!canSelectCloudRow(row)) {
-    if (batchRemoveSkipRecentYear.value && isIcloudRemoveRecentYearProtected(row)) {
-      $feedback.message.info("已开启跳过近一年内资源，该项不可勾选");
-      return;
-    }
     const skipHint = cloudListDisplayState(row) === "sync_skipped" ? "已标记跳过下载，不可勾选" : "";
     $feedback.message.info(skipHint || (intent.value === "delete" ? "仅已下载到本地的项可勾选移除" : "仅待下载项可勾选下载"));
     return;
@@ -625,10 +622,11 @@ async function refreshCloudAssets(opts?: { silent?: boolean }) {
   try {
     const summary = await getIcloudSyncCloudStateSummary();
     cloudSummary.value = summary;
-    await refreshIcloudRecentYearGuard();
     let rows = await fetchAllCloudMeta();
-    if (batchRemoveSkipRecentYear.value && (intent.value === "delete" || intent.value === "download")) {
-      rows = rows.filter(row => !isIcloudRemoveRecentYearProtected(row));
+    const cutoff = captureBeforeDate.value;
+    // 浏览与批量意图共用同一时间筛；无法解析拍摄/排序时间的项在筛选开启时排除
+    if (cutoff) {
+      rows = rows.filter(row => isIcloudCaptureBeforeDay(row, cutoff.valueOf()));
     }
     cloudRows.value = rows;
     cloudTotal.value = rows.length;
@@ -768,6 +766,9 @@ const cloudGridEmptyHint = computed(() => {
   if (filenameKeywordApplied.value) {
     return `没有匹配「${filenameKeywordApplied.value}」的文件`;
   }
+  if (captureBeforeDate.value) {
+    return `没有早于 ${captureBeforeDate.value.format("YYYY-MM-DD")} 的内容`;
+  }
   return "当前筛选下暂无内容";
 });
 
@@ -789,6 +790,10 @@ const applyFilenameSearch = useDebounceFn(() => {
 
 watch(filenameKeyword, () => {
   applyFilenameSearch();
+});
+
+watch(captureBeforeDate, () => {
+  void refreshCloudAssets();
 });
 
 /** 同步结束后回到图库；关抽屉避免挡住宫格 */
@@ -942,12 +947,15 @@ onMounted(() => {
               <a-button v-if="intent" @click="exitIntent">取消</a-button>
             </div>
             <div class="toolbar-right">
+              <a-date-picker
+                v-model:value="captureBeforeDate"
+                allow-clear
+                placeholder="早于该日"
+                class="toolbar-capture-before"
+                :presets="captureBeforePresets"
+              />
               <a-input-search v-model:value="filenameKeyword" allow-clear placeholder="搜索文件名" class="toolbar-filename-search" />
               <p class="toolbar-meta">
-                <template v-if="batchRemoveSkipRecentYear && intent">
-                  <span class="toolbar-meta-on">已排除近一年图片</span>
-                  <span class="toolbar-meta-sep">·</span>
-                </template>
                 <span>{{ cloudToolbarCatalogHint }}</span>
                 <template v-if="cloudToolbarCountHint">
                   <span class="toolbar-meta-sep">·</span>
@@ -1153,8 +1161,8 @@ onMounted(() => {
   margin: 0 4px;
   opacity: 0.65;
 }
-.toolbar-meta-on {
-  color: var(--color-primary);
+.toolbar-capture-before {
+  width: 148px;
 }
 .toolbar-filename-search {
   width: 200px;

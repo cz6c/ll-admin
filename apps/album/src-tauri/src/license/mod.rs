@@ -1,29 +1,54 @@
 //! 买断授权本机侧
-//! 职责：机器码采集、向授权服务激活、license.token 读写；启动凭本地 token 通行
+//! 职责：机器码采集、向授权服务激活/校验、license.token 与校验元数据读写
 //! 适用：云相册备份助手一机一码
-//! @note 激活 HTTP 走 Rust reqwest，避开 WebView fetch 的 CORS/CSP/COEP
+//! @note 激活与校验 HTTP 走 Rust reqwest，避开 WebView fetch 的 CORS/CSP/COEP
+//! @note 每次进程启动校验一次；断网时 14 天宽限，升级后首次无校验记录且断网则放行
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 const TOKEN_FILE: &str = "license.token";
+const META_FILE: &str = "license.meta.json";
 /// 激活请求超时；本机/公网偶发慢启动，短于业务可接受等待
 const ACTIVATE_TIMEOUT: Duration = Duration::from_secs(15);
+/// 启动校验超时；失败则走宽限，避免长时间卡住首屏
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(8);
+/// 断网宽限：距上次成功校验不超过 14 天仍可用
+const OFFLINE_GRACE_SECS: i64 = 14 * 24 * 3600;
+
+/// 本进程内启动校验结果，避免路由守卫每次跳转都打授权服务
+static VERIFY_CACHE: Mutex<Option<LicenseState>> = Mutex::new(None);
 
 /// 授权本地状态（给前端激活页 / 路由守卫）
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LicenseState {
-  /// 是否已有本地下发码
+  /// 当前是否允许进入业务页（本地有 token 且校验/宽限通过）
   pub activated: bool,
   /// 机器码（激活上报用）
   pub machine_id: String,
   /// 下发码尾号（可选展示；未激活为空）
   pub token_tail: String,
+  /// 服务端关联用户 ID；尚未校验成功时可能为空
+  pub user_id: Option<i64>,
+  /// 本地仍留有下发码（宽限过期或待联网校验时为 true）
+  pub has_token: bool,
+  /// 不能进入业务页时的说明；可进入时为空
+  pub block_reason: String,
+}
+
+/// 落盘的校验元数据
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct LicenseMeta {
+  user_id: Option<i64>,
+  /// 上次服务端校验成功的 Unix 秒；从未成功则为空
+  last_verified_at: Option<i64>,
 }
 
 fn token_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -33,6 +58,15 @@ fn token_path(app: &AppHandle) -> Result<PathBuf, String> {
     .map_err(|e| format!("无法解析应用数据目录: {e}"))?;
   fs::create_dir_all(&base).map_err(|e| format!("创建应用数据目录失败: {e}"))?;
   Ok(base.join(TOKEN_FILE))
+}
+
+fn meta_path(app: &AppHandle) -> Result<PathBuf, String> {
+  let base = app
+    .path()
+    .app_data_dir()
+    .map_err(|e| format!("无法解析应用数据目录: {e}"))?;
+  fs::create_dir_all(&base).map_err(|e| format!("创建应用数据目录失败: {e}"))?;
+  Ok(base.join(META_FILE))
 }
 
 fn read_token(app: &AppHandle) -> Result<Option<String>, String> {
@@ -51,6 +85,53 @@ fn read_token(app: &AppHandle) -> Result<Option<String>, String> {
 fn write_token(app: &AppHandle, token: &str) -> Result<(), String> {
   let path = token_path(app)?;
   fs::write(&path, token.trim()).map_err(|e| format!("写入授权文件失败: {e}"))
+}
+
+fn read_meta(app: &AppHandle) -> LicenseMeta {
+  let Ok(path) = meta_path(app) else {
+    return LicenseMeta::default();
+  };
+  let Ok(raw) = fs::read_to_string(path) else {
+    return LicenseMeta::default();
+  };
+  serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn write_meta(app: &AppHandle, meta: &LicenseMeta) -> Result<(), String> {
+  let path = meta_path(app)?;
+  let raw = serde_json::to_string(meta).map_err(|e| format!("序列化授权元数据失败: {e}"))?;
+  fs::write(&path, raw).map_err(|e| format!("写入授权元数据失败: {e}"))
+}
+
+fn clear_meta(app: &AppHandle) {
+  if let Ok(path) = meta_path(app) {
+    let _ = fs::remove_file(path);
+  }
+}
+
+fn token_tail_of(token: &str) -> String {
+  if token.len() <= 8 {
+    token.to_string()
+  } else {
+    token[token.len() - 8..].to_string()
+  }
+}
+
+fn now_unix() -> i64 {
+  chrono::Utc::now().timestamp()
+}
+
+fn invalidate_verify_cache() {
+  if let Ok(mut cache) = VERIFY_CACHE.lock() {
+    *cache = None;
+  }
+}
+
+fn remember_verify_cache(state: LicenseState) -> LicenseState {
+  if let Ok(mut cache) = VERIFY_CACHE.lock() {
+    *cache = Some(state.clone());
+  }
+  state
 }
 
 /// 采集机器码：稳定字段 hash（Windows：MachineGuid + C: 卷序列号）
@@ -138,17 +219,146 @@ fn read_windows_volume_serial(root: &str) -> Option<String> {
 
 /// 对齐 Nest `ResultData`：业务码在 body.code，不以 HTTP 状态为准
 #[derive(Debug, Deserialize)]
-struct ActivateApiBody {
+struct LicenseApiBody {
   code: i32,
   msg: Option<String>,
-  data: Option<ActivateApiData>,
+  data: Option<LicenseApiData>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ActivateApiData {
+struct LicenseApiData {
   /// 下发码；激活成功时非空
   license_token: Option<String>,
+  user_id: Option<i64>,
+}
+
+enum VerifyOutcome {
+  Ok { user_id: Option<i64> },
+  Rejected { message: String },
+  Unreachable,
+}
+
+/// 向服务端确认 token 仍有效；网络失败与业务拒绝分开，便于走宽限
+fn verify_remote(token: &str, machine_id: &str) -> VerifyOutcome {
+  let url = match crate::api_base::api_base() {
+    Ok(base) => format!("{base}/license/verify"),
+    Err(_) => return VerifyOutcome::Unreachable,
+  };
+  let client = match reqwest::blocking::Client::builder().timeout(VERIFY_TIMEOUT).build() {
+    Ok(c) => c,
+    Err(_) => return VerifyOutcome::Unreachable,
+  };
+  let response = match client
+    .post(&url)
+    .json(&serde_json::json!({ "licenseToken": token, "machineId": machine_id }))
+    .send()
+  {
+    Ok(r) => r,
+    Err(_) => return VerifyOutcome::Unreachable,
+  };
+  let body: LicenseApiBody = match response.json() {
+    Ok(b) => b,
+    // 响应无法解析时不当作授权失效，避免服务端 5xx / 缺列时清掉本地下发码
+    Err(_) => return VerifyOutcome::Unreachable,
+  };
+  if body.code == 200 {
+    return VerifyOutcome::Ok {
+      user_id: body.data.and_then(|d| d.user_id),
+    };
+  }
+  // 仅服务端明确判定授权无效时清本地凭证；500/未进白名单等走离线宽限
+  if matches!(body.code, 4002 | 4004 | 4005) {
+    return VerifyOutcome::Rejected {
+      message: body
+        .msg
+        .unwrap_or_else(|| format!("授权校验失败（{}）", body.code)),
+    };
+  }
+  VerifyOutcome::Unreachable
+}
+
+fn offline_state(machine_id: String, token: &str, meta: &LicenseMeta) -> LicenseState {
+  let tail = token_tail_of(token);
+  match meta.last_verified_at {
+    // 升级后首次：尚无成功校验记录，断网先放行，下次联网再校验
+    None => LicenseState {
+      activated: true,
+      machine_id,
+      token_tail: tail,
+      user_id: meta.user_id,
+      has_token: true,
+      block_reason: String::new(),
+    },
+    Some(at) if now_unix().saturating_sub(at) <= OFFLINE_GRACE_SECS => LicenseState {
+      activated: true,
+      machine_id,
+      token_tail: tail,
+      user_id: meta.user_id,
+      has_token: true,
+      block_reason: String::new(),
+    },
+    Some(_) => LicenseState {
+      activated: false,
+      machine_id,
+      token_tail: tail,
+      user_id: meta.user_id,
+      has_token: true,
+      block_reason: "授权校验已超过 14 天，请联网后重试".into(),
+    },
+  }
+}
+
+fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
+  if let Ok(cache) = VERIFY_CACHE.lock() {
+    if let Some(cached) = cache.as_ref() {
+      return Ok(cached.clone());
+    }
+  }
+
+  let machine_id = collect_machine_id();
+  let Some(token) = read_token(app)? else {
+    return Ok(remember_verify_cache(LicenseState {
+      activated: false,
+      machine_id,
+      token_tail: String::new(),
+      user_id: None,
+      has_token: false,
+      block_reason: String::new(),
+    }));
+  };
+
+  let mut meta = read_meta(app);
+  match verify_remote(&token, &machine_id) {
+    VerifyOutcome::Ok { user_id } => {
+      meta.user_id = user_id.or(meta.user_id);
+      meta.last_verified_at = Some(now_unix());
+      write_meta(app, &meta)?;
+      Ok(remember_verify_cache(LicenseState {
+        activated: true,
+        machine_id,
+        token_tail: token_tail_of(&token),
+        user_id: meta.user_id,
+        has_token: true,
+        block_reason: String::new(),
+      }))
+    }
+    VerifyOutcome::Rejected { message } => {
+      // 服务端明确拒绝：清本地凭证，避免重置/吊销后继续用旧 token
+      let _ = fs::remove_file(token_path(app)?);
+      clear_meta(app);
+      Ok(remember_verify_cache(LicenseState {
+        activated: false,
+        machine_id,
+        token_tail: String::new(),
+        user_id: None,
+        has_token: false,
+        block_reason: message,
+      }))
+    }
+    // 断网结果不进进程缓存，联网后下一次读状态即可重新校验
+    VerifyOutcome::Unreachable => Ok(offline_state(machine_id, &token, &meta)),
+  }
 }
 
 /// 向服务端激活并落盘下发码；机器码由本机采集，不信任前端传入
@@ -171,51 +381,37 @@ fn activate_and_store(app: &AppHandle, code: &str) -> Result<String, String> {
     .map_err(|e| format!("激活服务不可用: {e}"))?;
 
   let status = response.status();
-  let body: ActivateApiBody = response
+  let body: LicenseApiBody = response
     .json()
     .map_err(|e| format!("激活响应无法解析（HTTP {status}）: {e}"))?;
 
   if body.code != 200 {
-    return Err(
-      body
-        .msg
-        .unwrap_or_else(|| format!("激活失败（{}）", body.code)),
-    );
+    return Err(body.msg.unwrap_or_else(|| format!("激活失败（{}）", body.code)));
   }
-  let token = body
-    .data
-    .and_then(|d| d.license_token)
+  let data = body.data.ok_or_else(|| "激活成功但未返回数据".to_string())?;
+  let token = data
+    .license_token
     .map(|t| t.trim().to_string())
     .filter(|t| !t.is_empty())
     .ok_or_else(|| "激活成功但未返回下发码".to_string())?;
 
   write_token(app, &token)?;
+  write_meta(
+    app,
+    &LicenseMeta {
+      user_id: data.user_id,
+      last_verified_at: Some(now_unix()),
+    },
+  )?;
+  invalidate_verify_cache();
   Ok(token)
 }
 
 #[tauri::command]
 pub async fn license_get_state(app: AppHandle) -> Result<LicenseState, String> {
-  tokio::task::spawn_blocking(move || {
-    let machine_id = collect_machine_id();
-    let token = read_token(&app)?;
-    let token_tail = token
-      .as_ref()
-      .map(|t| {
-        if t.len() <= 8 {
-          t.clone()
-        } else {
-          t[t.len() - 8..].to_string()
-        }
-      })
-      .unwrap_or_default();
-    Ok(LicenseState {
-      activated: token.is_some(),
-      machine_id,
-      token_tail,
-    })
-  })
-  .await
-  .map_err(|e| format!("后台任务失败: {e}"))?
+  tokio::task::spawn_blocking(move || resolve_state(&app))
+    .await
+    .map_err(|e| format!("后台任务失败: {e}"))?
 }
 
 /// 在线激活：前端只传激活码；HTTP 与落盘在本机完成
@@ -233,7 +429,9 @@ pub async fn license_save_token(app: AppHandle, token: String) -> Result<(), Str
     if t.is_empty() {
       return Err("下发码为空".into());
     }
-    write_token(&app, t)
+    write_token(&app, t)?;
+    invalidate_verify_cache();
+    Ok(())
   })
   .await
   .map_err(|e| format!("后台任务失败: {e}"))?
@@ -246,6 +444,8 @@ pub async fn license_clear_token(app: AppHandle) -> Result<(), String> {
     if path.exists() {
       fs::remove_file(&path).map_err(|e| format!("清除授权文件失败: {e}"))?;
     }
+    clear_meta(&app);
+    invalidate_verify_cache();
     Ok(())
   })
   .await

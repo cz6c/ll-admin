@@ -74,6 +74,7 @@ perm:
       - { path: '/common/area/trees', method: 'GET' }
       - { path: '/posterEdit/extractText', method: 'POST' }
       - { path: '/license/activate', method: 'POST' }
+      - { path: '/license/verify', method: 'POST' }
 
 mail:
   host: 'smtp.example.com'

@@ -7,9 +7,12 @@
  * @note 依赖已配置的 DB（dev.yml / prod.yml）；不经 Nest HTTP
  */
 import { randomBytes } from "crypto";
-import { DataSource, Repository } from "typeorm";
+import { DataSource } from "typeorm";
+import type { Repository } from "typeorm";
 import configuration from "@/config/index";
 import { buildMysqlTypeOrmOptions } from "@/config/typeorm-options";
+import { DelFlagEnum } from "@/common/enum/dict";
+import { UserEntity } from "../system/user/entities/user.entity";
 import { LicenseCodeEntity, LicenseCodeStatus } from "./entities/licenseCode.entity";
 
 async function main() {
@@ -22,12 +25,13 @@ async function main() {
   const config = configuration();
   const ds = new DataSource(
     buildMysqlTypeOrmOptions(config.db.mysql, {
-      entities: [LicenseCodeEntity],
+      entities: [LicenseCodeEntity, UserEntity],
       synchronize: false
-    }) as ConstructorParameters<typeof DataSource>[0]
+    })
   );
   await ds.initialize();
   const repo = ds.getRepository(LicenseCodeEntity);
+  const userRepo = ds.getRepository(UserEntity);
 
   try {
     if (cmd === "gen") {
@@ -57,6 +61,9 @@ async function main() {
       if (!row) throw new Error("激活码不存在");
       row.licenseStatus = LicenseCodeStatus.Revoked;
       await repo.save(row);
+      if (row.userId) {
+        await userRepo.update({ userId: row.userId }, { delFlag: DelFlagEnum.DELETE });
+      }
       console.log(`已吊销: ${code}`);
     }
   } finally {
@@ -76,6 +83,7 @@ async function insertCode(repo: Repository<LicenseCodeEntity>): Promise<string> 
         licenseStatus: LicenseCodeStatus.Unused,
         machineId: null,
         licenseToken: null,
+        userId: null,
         activatedAt: null,
         remark: null
       })

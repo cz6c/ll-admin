@@ -54,6 +54,19 @@ export class LicenseCodeEntity {
   })
   public licenseToken: string | null;
 
+  /**
+   * 激活时创建的 sys_user.user_id；重置后仍保留，同机再激活可复用
+   * @note 逻辑外键，不建库级 FK
+   */
+  @Column({
+    type: "int",
+    name: "user_id",
+    nullable: true,
+    default: null,
+    comment: "关联用户ID"
+  })
+  public userId: number | null;
+
   @Column({
     type: "datetime",
     name: "activated_at",

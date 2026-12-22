@@ -51,11 +51,19 @@ const { gridGap: GAP, gridPadding: GRID_PADDING, bufferRows: BUFFER_ROWS } = ALB
 const viewerState = ref<{ groupIdx: number; fileIdx: number } | null>(null);
 const duplicateModalOpen = ref(false);
 
+/**
+ * 读取上次切换过的浏览模式
+ * @returns gallery / files；未写入或无法读取时默认 files
+ * @note 仅接受已记住的合法值，避免旧默认 gallery 覆盖「从未选过」的首次打开
+ */
 function readStoredViewMode(): AlbumViewMode {
   try {
-    return localStorage.getItem(VIEW_MODE_STORAGE_KEY) === "files" ? "files" : "gallery";
+    const stored = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+    // 仅记住用户亲手切换过的模式；从未选过时默认文件列表
+    if (stored === "gallery" || stored === "files") return stored;
+    return "files";
   } catch {
-    return "gallery";
+    return "files";
   }
 }
 

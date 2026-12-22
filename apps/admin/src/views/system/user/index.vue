@@ -23,6 +23,13 @@ const route = useRoute();
 
 const { UserSexEnum, StatusEnum, UserTypeEnum } = toRefs(useDict("UserSexEnum", "StatusEnum", "UserTypeEnum"));
 
+/** 登录类型展示文案；库内无字典，按已知取值映射 */
+const LOGIN_TYPE_LABEL: Record<string, string> = {
+  admin: "后台",
+  weixin: "微信",
+  album: "相册激活"
+};
+
 const searchList = reactive<SearchFormItem[]>([
   {
     type: "input",
@@ -157,7 +164,17 @@ const gridOptions = reactive<VxeGridProps<UserVo>>({
     { field: "nickName", title: "用户昵称" },
     { field: "dept.deptName", title: "部门" },
     { field: "phonenumber", title: "手机号码" },
+    { field: "email", title: "邮箱", minWidth: 160, showOverflow: "tooltip" },
     { field: "source", title: "拉新来源", minWidth: 120 },
+    {
+      field: "loginType",
+      title: "登录类型",
+      width: 110,
+      formatter: ({ row }) => {
+        return LOGIN_TYPE_LABEL[row.loginType] || row.loginType || "";
+      }
+    },
+    { field: "openid", title: "openid", minWidth: 180, showOverflow: "tooltip" },
     {
       field: "sex",
       title: "性别",
@@ -185,6 +202,16 @@ const gridOptions = reactive<VxeGridProps<UserVo>>({
         }
       }
     },
+    { field: "loginIp", title: "最后登录IP", minWidth: 130, showOverflow: "tooltip" },
+    {
+      field: "loginDate",
+      title: "最后登录时间",
+      width: 160,
+      formatter: ({ row }) => {
+        return row.loginDate ? formatToDatetime(row.loginDate) : "";
+      }
+    },
+    { field: "remark", title: "备注", minWidth: 160, showOverflow: "tooltip" },
     {
       field: "createTime",
       title: "创建时间",

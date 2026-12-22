@@ -1,19 +1,29 @@
 /**
  * 买断授权 API
- * 职责：本机 token 状态、机器码、经 Rust 转发在线激活
+ * 职责：本机 token 状态、机器码、经 Rust 转发在线激活与启动校验
  * 适用：首启激活页 / 路由守卫
- * @note 激活 HTTP 不走 WebView fetch，避免 CORS/CSP/COEP
+ * @note 激活与校验 HTTP 不走 WebView fetch，避免 CORS/CSP/COEP
  */
 import { invoke } from "@tauri-apps/api/core";
 
 /** 本机授权状态 */
 export type LicenseState = {
+  /** 是否允许进入业务页 */
   activated: boolean;
   machineId: string;
   tokenTail: string;
+  /** 服务端关联用户 ID；尚未校验成功时可能为空 */
+  userId: number | null;
+  /** 本地仍留有下发码 */
+  hasToken: boolean;
+  /** 不能进入业务页时的说明 */
+  blockReason: string;
 };
 
-/** 读取本机授权状态（含 machineId） */
+/**
+ * 读取本机授权状态（含启动校验 / 离线宽限）
+ * @note 同一进程内会复用首次校验结果
+ */
 export function getLicenseState() {
   return invoke<LicenseState>("license_get_state");
 }

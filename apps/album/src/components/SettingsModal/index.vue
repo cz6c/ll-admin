@@ -2,6 +2,7 @@
   应用设置全局弹窗
   职责：开机自启、关闭到托盘、相册根目录与备份源落盘路径
   主流程：打开 → 拉取 → 编辑 → 保存 → 关闭
+  根路径变更：保存前二次确认；确认后写入、关弹窗并强刷，避免旧扫描结果残留
 -->
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
@@ -26,7 +27,8 @@ const form = reactive<AppSettings>({
 });
 
 const rootDir = ref("");
-const batchRemoveSkipRecentYear = ref(false);
+/** 打开弹窗时的根路径，保存时用来判断是否改过相册根 */
+const loadedRootDir = ref("");
 /** iCloud 是否合并同步 Hidden 相册（sidecar 双枚举、Rust 单 diff） */
 const syncHiddenAlbum = ref(false);
 /** iCloud 是否合并同步 Shared Photo Library */
@@ -51,10 +53,10 @@ async function loadAlbumSettings() {
   try {
     const [albumSettings, icloudSettings] = await Promise.all([getAlbumSettings(), getIcloudSyncSettings()]);
     rootDir.value = albumSettings.rootDir || "";
+    loadedRootDir.value = rootDir.value;
     syncHiddenAlbum.value = icloudSettings.syncHiddenAlbum === true;
     syncSharedLibrary.value = icloudSettings.syncSharedLibrary === true;
     syncSharedOnlyOwnContributions.value = icloudSettings.syncSharedOnlyOwnContributions === true;
-    batchRemoveSkipRecentYear.value = icloudSettings.batchRemoveSkipRecentYear === true;
   } catch (e) {
     console.error("Failed to load album settings:", e);
     if (isTauri()) {
@@ -63,14 +65,62 @@ async function loadAlbumSettings() {
   }
 }
 
+/**
+ * 比较用根路径
+ * @param path 用户输入或已保存路径
+ * @returns 去空白、统一 `/`、去掉末尾斜杠并转小写后的串
+ * @note 只用于判断是否改过根，不回写输入框
+ */
+function normalizeRootDir(path: string) {
+  return path
+    .trim()
+    .replace(/[\\/]+/g, "/")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+}
+
+/** 当前编辑值相对打开弹窗时是否改过相册根 */
+function isRootDirChanged() {
+  return normalizeRootDir(rootDir.value) !== normalizeRootDir(loadedRootDir.value);
+}
+
+/**
+ * 保存设置
+ * 根路径变更时先二次确认，写入成功后关弹窗并强刷；取消确认则留在弹窗且不落盘
+ */
 async function onSave() {
   saving.value = true;
   try {
+    // 空根先拦，避免用户确认重载后才被校验打回
+    if (isTauri() && !rootDir.value.trim()) {
+      $feedback.message.warning("请先选择相册根目录");
+      return;
+    }
+
+    const rootChanged = isTauri() && isRootDirChanged();
+    if (rootChanged) {
+      try {
+        await $feedback.confirm("相册根目录已更改。确认后将保存并重新加载应用，当前浏览位置会重置。", {
+          title: "根目录已更改",
+          okText: "保存并重新加载",
+          okType: "primary"
+        });
+      } catch {
+        return;
+      }
+    }
+
     await saveAppSettings({ ...form });
 
     if (isTauri()) {
       const ok = await saveAlbumSettings();
       if (!ok) return;
+    }
+
+    if (rootChanged) {
+      close();
+      window.location.reload();
+      return;
     }
 
     $feedback.message.success("已保存");
@@ -99,8 +149,7 @@ async function saveAlbumSettings(): Promise<boolean> {
       ...icloudSettings,
       syncHiddenAlbum: syncHiddenAlbum.value,
       syncSharedLibrary: syncSharedLibrary.value,
-      syncSharedOnlyOwnContributions: syncSharedOnlyOwnContributions.value,
-      batchRemoveSkipRecentYear: batchRemoveSkipRecentYear.value
+      syncSharedOnlyOwnContributions: syncSharedOnlyOwnContributions.value
     });
     return true;
   } catch (e: unknown) {
@@ -191,13 +240,6 @@ watch(visible, open => {
                 <a-form-item label="共享图库范围">
                   <a-checkbox v-model:checked="syncSharedOnlyOwnContributions" :disabled="!syncSharedLibrary"> 仅下载本人贡献的照片与视频 </a-checkbox>
                   <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">他人添加的共享项将标记为「他人共享」并跳过下载</p>
-                </a-form-item>
-
-                <a-form-item label="批量下载 / 移除">
-                  <a-checkbox v-model:checked="batchRemoveSkipRecentYear">自动跳过近一年内的照片与视频</a-checkbox>
-                  <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">
-                    「批量下载」「批量移除」不展示、不可勾选近一年内项（优先拍摄时间，无则按目录排序时间）
-                  </p>
                 </a-form-item>
               </template>
             </a-form>

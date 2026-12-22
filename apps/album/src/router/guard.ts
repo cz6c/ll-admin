@@ -35,7 +35,7 @@ function setupCommonGuard(router: Router) {
       console.log("message guard error:" + error);
     }
 
-    // 桌面端：无本地下发码则只允许进激活页
+    // 桌面端：启动校验未通过则只允许进激活页
     if (isTauri()) {
       try {
         const state = await getLicenseState();

@@ -39,7 +39,7 @@ export interface IcloudSyncSettings {
    * @note 须 sidecar 带回 contributed_by 且刷新 catalog 后生效
    */
   syncSharedOnlyOwnContributions?: boolean;
-  /** 为 true 时 iCloud 批量下载/移除自动跳过近一年内资源 */
+  /** 旧字段：设置页已改为列表「早于该日」筛选；读盘兼容保留，前端不再读写 */
   batchRemoveSkipRecentYear?: boolean;
   /** catalog 带回的本账号 CloudKit user recordName */
   cloudkitUserRecordId?: string | null;

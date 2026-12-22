@@ -121,6 +121,25 @@ fn now_unix() -> i64 {
   chrono::Utc::now().timestamp()
 }
 
+
+/// 悬浮进度球创建前判断是否已激活
+/// @note 缓存为空不一定是未激活：断网宽限的结果不写进程缓存，此时按本地凭证与宽限规则判断，不发网络请求
+pub fn is_activated_for_float(app: &AppHandle) -> bool {
+  if let Ok(cache) = VERIFY_CACHE.lock() {
+    if let Some(cached) = cache.as_ref() {
+      return cached.activated;
+    }
+  }
+  if !matches!(read_token(app), Ok(Some(_))) {
+    return false;
+  }
+  match read_meta(app).last_verified_at {
+    // 与 offline_state 一致：尚无成功校验记录时放行；否则看 14 天宽限
+    None => true,
+    Some(at) => now_unix().saturating_sub(at) <= OFFLINE_GRACE_SECS,
+  }
+}
+
 fn invalidate_verify_cache() {
   if let Ok(mut cache) = VERIFY_CACHE.lock() {
     *cache = None;

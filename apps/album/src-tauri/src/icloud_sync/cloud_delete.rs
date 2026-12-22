@@ -37,14 +37,30 @@ fn emit_cloud_state_changed(app: &AppHandle) {
 struct CloudDeleteProgressPayload {
   processed: u32,
   total: u32,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  finished: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  failed: Option<u32>,
 }
 
 fn emit_cloud_delete_progress(app: &AppHandle, processed: usize, total: usize) {
+  emit_cloud_delete_progress_ex(app, processed, total, None, None);
+}
+
+fn emit_cloud_delete_progress_ex(
+  app: &AppHandle,
+  processed: usize,
+  total: usize,
+  finished: Option<bool>,
+  failed: Option<u32>,
+) {
   let _ = app.emit(
     CLOUD_DELETE_PROGRESS_EVENT,
     CloudDeleteProgressPayload {
       processed: u32::try_from(processed).unwrap_or(u32::MAX),
       total: u32::try_from(total).unwrap_or(u32::MAX),
+      finished,
+      failed,
     },
   );
 }
@@ -245,6 +261,7 @@ fn run_cloud_delete_once(
   let conn = open_db(&db_path)?;
   require_no_incomplete_task(&conn, apple_id, TaskType::CloudDelete)?;
   try_begin_cloud_delete()?;
+  crate::sync_float::on_cloud_delete_start(app);
 
   let result = (|| {
     let (candidates, gate) = resolve_cloud_delete_candidates(&conn, apple_id, keys, reason)?;
@@ -351,6 +368,23 @@ fn run_cloud_delete_once(
     })
   })();
 
+  match &result {
+    Ok(r) => {
+      crate::sync_float::on_cloud_delete_finished(app, r.failed);
+      let finished_total = usize::try_from(r.deleted.saturating_add(r.failed)).unwrap_or(usize::MAX);
+      emit_cloud_delete_progress_ex(
+        app,
+        finished_total,
+        finished_total.max(1),
+        Some(true),
+        Some(r.failed),
+      );
+    }
+    Err(_) => {
+      crate::sync_float::on_cloud_delete_finished(app, 1);
+      emit_cloud_delete_progress_ex(app, 0, 1, Some(true), Some(1));
+    }
+  }
   end_cloud_delete();
   result
 }

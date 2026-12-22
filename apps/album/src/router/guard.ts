@@ -43,7 +43,7 @@ function setupCommonGuard(router: Router) {
           return ACTIVATE_PATH;
         }
         if (state.activated && to.path === ACTIVATE_PATH) {
-          return "/album/gallery";
+          return "/album/icloud";
         }
       } catch (error) {
         console.log("license guard error:" + error);

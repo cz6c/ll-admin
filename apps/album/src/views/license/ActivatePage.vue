@@ -1,7 +1,7 @@
 <!--
   买断激活页
   职责：输入激活码 → Rust 上报机器码并落盘下发码 → 进入相册
-  主流程：读 machineId 展示 → invoke license_activate → replace /album/gallery
+  主流程：读 machineId 展示 → invoke license_activate → replace /album/icloud
   启动校验失败或宽限过期时展示 blockReason，可联网后重试读取状态
   门面：方案 A 左品牌右激活；无系统标题栏，本页自带拖拽与窗口控制
 -->
@@ -33,7 +33,7 @@ const rules = reactive({
 async function loadLicenseState() {
   const state = await getLicenseState();
   if (state.activated) {
-    await router.replace("/album/gallery");
+    await router.replace("/album/icloud");
     return;
   }
   machineId.value = state.machineId;
@@ -79,7 +79,7 @@ async function onSubmit() {
   try {
     await activateLicense(form.code.trim());
     $feedback.message.success("激活成功");
-    await router.replace("/album/gallery");
+    await router.replace("/album/icloud");
   } catch (e) {
     $feedback.message.error(e instanceof Error ? e.message : String(e) || "激活失败");
   } finally {

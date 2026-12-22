@@ -9,6 +9,7 @@ mod icloud_sync;
 mod license;
 mod qzone_sync;
 mod sync_common;
+mod sync_float;
 
 use std::sync::Mutex;
 
@@ -118,6 +119,10 @@ pub fn run() {
       qzone_sync::qzone_sync_fetch_media,
       qzone_sync::qzone_sync_prepare_preview,
       qzone_sync::qzone_sync_pending_count,
+      sync_float::sync_float_hide,
+      sync_float::sync_float_focus_main,
+      sync_float::sync_float_save_position,
+      sync_float::sync_float_popup_menu,
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -166,6 +171,12 @@ pub fn run() {
       Ok(())
     })
     .on_window_event(|window, event| {
+      if window.label() == sync_float::FLOAT_LABEL {
+        if matches!(event, tauri::WindowEvent::Moved(_)) {
+          sync_float::on_float_moved(window.app_handle());
+        }
+        return;
+      }
       if window.label() != "main" {
         return;
       }

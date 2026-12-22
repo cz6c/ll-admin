@@ -1,29 +1,21 @@
 <!--
-  相册文件资源模式主区（vxe-table + 意图勾选）
+  相册文件资源模式主区（vxe-grid + 意图勾选）
   职责：当前目录文件夹+媒体列表；小缩略图与名称/类型/拍摄时间/大小/尺寸；
   意图内用 checkbox 勾选当前层同级文件夹/文件（可多选）；执行时文件夹再展开媒体；禁止意图内进目录
   适用：album/index.vue「文件」模式
-  @note 列表渲染交给 vxe-table 虚拟滚动；placements 只给框选几何命中
+  @note 列表渲染交给 vxe-grid 虚拟滚动
+  列表头部（工具栏 + 缩略图进度）由父页经 #top 插槽放进 vxe-grid 顶部
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useElementSize } from "@vueuse/core";
 import dayjs from "dayjs";
-import type { VxeTableEvents, VxeTableInstance } from "vxe-table";
+import type { VxeGridInstance, VxeGridPropTypes, VxeTableEvents } from "vxe-table";
 
 import AlbumFolderGlyph from "./AlbumFolderGlyph.vue";
 import AlbumThumbMedia from "./AlbumThumbMedia.vue";
 import type { AlbumFileFolder } from "../albumFileBrowser";
-import {
-  buildAlbumFileGridItems,
-  buildAlbumFileListLayout,
-  FILE_LIST_ROW_H,
-  FILE_LIST_THUMB,
-  type AlbumFileGridItem,
-  type AlbumFilePlacement
-} from "../albumFileLayout";
-import { marqueeStyleOnHost, queryVxeTableBodyWrapper } from "../vxeTableMarqueeHost";
+import { buildAlbumFileGridItems, FILE_LIST_ROW_H, FILE_LIST_THUMB, type AlbumFileGridItem } from "../albumFileLayout";
 import type { MediaFile } from "../types";
 
 defineOptions({ name: "AlbumFileBrowser" });
@@ -37,13 +29,9 @@ const props = withDefaults(
     isSelected: (path: string) => boolean;
     /** 文件夹是否全选（含子孙）；仅未选/全选 */
     isFolderSelected: (relPath: string) => boolean;
-    marqueeStyle?: Record<string, string> | null;
-    marqueeActive?: boolean;
   }>(),
   {
-    selectMode: false,
-    marqueeStyle: null,
-    marqueeActive: false
+    selectMode: false
   }
 );
 
@@ -55,25 +43,11 @@ const emit = defineEmits<{
   toggleFolder: [relPath: string];
   /** 表头全选当前层 */
   checkAll: [checked: boolean];
-  /** 全量行坐标（供父页框选） */
-  "update:placements": [placements: AlbumFilePlacement[]];
-  pointerDown: [event: PointerEvent, host: { scrollEl: HTMLElement; canvasEl: HTMLElement }];
-  dragStart: [event: DragEvent];
 }>();
 
-const wrapEl = ref<HTMLElement | null>(null);
-const tableRef = ref<VxeTableInstance<AlbumFileGridItem> | null>(null);
-const { width: wrapWidth } = useElementSize(wrapEl);
+const tableRef = ref<VxeGridInstance<AlbumFileGridItem> | null>(null);
 
 const gridItems = computed(() => buildAlbumFileGridItems(props.folders, props.files));
-
-const fullLayout = computed(() => buildAlbumFileListLayout(gridItems.value, wrapWidth.value));
-
-watch(
-  () => fullLayout.value.placements,
-  placements => emit("update:placements", placements),
-  { immediate: true }
-);
 
 const coverUrls = computed(() => {
   const map = new Map<string, string>();
@@ -88,8 +62,6 @@ const coverUrls = computed(() => {
 watch(gridItems, () => {
   void tableRef.value?.clearScroll();
 });
-
-const marqueeOverlayStyle = computed(() => marqueeStyleOnHost(props.marqueeStyle, wrapEl.value, queryVxeTableBodyWrapper(wrapEl.value)));
 
 /** 右键菜单锚点（相对视口） */
 const fileMenuOpen = ref(false);
@@ -138,7 +110,7 @@ let syncingCheckbox = false;
 
 /**
  * 按父页选中态重写表格勾选
- * @note 框选/点行也会改父页，必须回写避免 checkbox 与行高亮各走一套
+ * @note 点行也会改父页，必须回写避免 checkbox 与行高亮各走一套
  */
 async function syncFileCheckboxRows() {
   const table = tableRef.value;
@@ -186,6 +158,8 @@ const onCheckboxAll: VxeTableEvents.CheckboxAll<AlbumFileGridItem> = ({ checked 
  * @note vxe 的 cell-menu 仅在启用 menu-config 时派发，这里直接吃原生 contextmenu
  */
 function onBrowserContextMenu(event: MouseEvent) {
+  // 列表头部在表格顶部插槽内，右键仍保留系统菜单
+  if ((event.target as Element | null)?.closest?.(".vxe-grid--top-wrapper")) return;
   event.preventDefault();
   const rowEl = (event.target as Element | null)?.closest?.(".vxe-body--row");
   const rowid = rowEl?.getAttribute("rowid")?.trim();
@@ -214,15 +188,6 @@ function onRevealFromMenu() {
   if (file) emit("reveal", file);
 }
 
-function onBrowserPointerDown(event: PointerEvent) {
-  if (!props.selectMode) return;
-  const body = queryVxeTableBodyWrapper(wrapEl.value);
-  if (!body) return;
-  // 表头不参与框选；表体滚动容器同时作为 frame（选框相对视口）
-  if (!body.contains(event.target as Node)) return;
-  emit("pointerDown", event, { scrollEl: body, canvasEl: body });
-}
-
 function rowClassName({ row }: { row: AlbumFileGridItem }): string {
   if (!props.selectMode) return "";
   if (row.kind === "folder") return props.isFolderSelected(row.folder.relPath) ? "is-file-selected" : "";
@@ -249,6 +214,24 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
+/**
+ * 文件列表列配置
+ * @note vxe-grid 不接管 vxe-column 子节点，列改为配置声明，单元格内容走命名插槽
+ */
+const fileGridColumns = computed<VxeGridPropTypes.Columns<AlbumFileGridItem>>(() => {
+  const columns: VxeGridPropTypes.Columns<AlbumFileGridItem> = [];
+  if (props.selectMode) columns.push({ type: "checkbox", width: 48, align: "center", headerAlign: "center" });
+  columns.push(
+    { field: "thumb", title: "", width: 56, align: "center", headerAlign: "center", slots: { default: "fileThumb" } },
+    { field: "name", title: "名称", minWidth: 140, slots: { default: "fileName" } },
+    { field: "kind", title: "类型", width: 72, slots: { default: "fileKind" } },
+    { field: "captureAt", title: "拍摄时间", width: 144, slots: { default: "fileCaptureAt" } },
+    { field: "size", title: "大小", width: 88, slots: { default: "fileSize" } },
+    { field: "resolution", title: "尺寸", width: 104, slots: { default: "fileResolution" } }
+  );
+  return columns;
+});
+
 function formatResolution(file: MediaFile): string {
   if (file.width && file.height) return `${file.width}×${file.height}`;
   return "—";
@@ -256,18 +239,12 @@ function formatResolution(file: MediaFile): string {
 </script>
 
 <template>
-  <div
-    ref="wrapEl"
-    class="file-browser-shell"
-    :class="{ 'is-marquee': marqueeActive }"
-    @pointerdown="onBrowserPointerDown"
-    @contextmenu="onBrowserContextMenu"
-    @dragstart="emit('dragStart', $event)"
-  >
-    <vxe-table
+  <div class="file-browser-shell" @contextmenu="onBrowserContextMenu">
+    <vxe-grid
       ref="tableRef"
       class="file-vxe-table"
       height="100%"
+      :columns="fileGridColumns"
       :data="gridItems"
       :row-config="{ keyField: 'key', isHover: true, height: FILE_LIST_ROW_H }"
       :cell-config="{ height: FILE_LIST_ROW_H }"
@@ -279,47 +256,36 @@ function formatResolution(file: MediaFile): string {
       @checkbox-change="onCheckboxChange"
       @checkbox-all="onCheckboxAll"
     >
-      <vxe-column v-if="selectMode" type="checkbox" width="48" align="center" header-align="center" />
-      <vxe-column field="thumb" title="" width="56" align="center" header-align="center">
-        <template #default="{ row }">
-          <span v-if="row.kind === 'folder'" class="folder-glyph-host">
-            <AlbumFolderGlyph :cover-src="coverUrls.get(row.folder.relPath)" />
-          </span>
-          <span v-else class="thumb-host">
-            <AlbumThumbMedia :file="row.file" size="sm" />
-          </span>
-        </template>
-      </vxe-column>
-      <vxe-column field="name" title="名称" min-width="140">
-        <template #default="{ row }">
-          {{ row.kind === "folder" ? row.folder.name : row.file.name }}
-        </template>
-      </vxe-column>
-      <vxe-column field="kind" title="类型" width="72">
-        <template #default="{ row }">
-          {{ row.kind === "folder" ? "文件夹" : kindLabel(row.file.kind) }}
-        </template>
-      </vxe-column>
-      <vxe-column field="captureAt" title="拍摄时间" width="144">
-        <template #default="{ row }">
-          {{ row.kind === "folder" ? "—" : formatCaptureAt(row.file.captureAt) }}
-        </template>
-      </vxe-column>
-      <vxe-column field="size" title="大小" width="88">
-        <template #default="{ row }">
-          {{ row.kind === "folder" ? "—" : formatSize(row.file.size) }}
-        </template>
-      </vxe-column>
-      <vxe-column field="resolution" title="尺寸" width="104">
-        <template #default="{ row }">
-          {{ row.kind === "folder" ? "—" : formatResolution(row.file) }}
-        </template>
-      </vxe-column>
+      <template v-if="$slots.top" #top>
+        <slot name="top" />
+      </template>
+      <template #fileThumb="{ row }">
+        <span v-if="row.kind === 'folder'" class="folder-glyph-host">
+          <AlbumFolderGlyph :cover-src="coverUrls.get(row.folder.relPath)" />
+        </span>
+        <span v-else class="thumb-host">
+          <AlbumThumbMedia :file="row.file" size="sm" />
+        </span>
+      </template>
+      <template #fileName="{ row }">
+        {{ row.kind === "folder" ? row.folder.name : row.file.name }}
+      </template>
+      <template #fileKind="{ row }">
+        {{ row.kind === "folder" ? "文件夹" : kindLabel(row.file.kind) }}
+      </template>
+      <template #fileCaptureAt="{ row }">
+        {{ row.kind === "folder" ? "—" : formatCaptureAt(row.file.captureAt) }}
+      </template>
+      <template #fileSize="{ row }">
+        {{ row.kind === "folder" ? "—" : formatSize(row.file.size) }}
+      </template>
+      <template #fileResolution="{ row }">
+        {{ row.kind === "folder" ? "—" : formatResolution(row.file) }}
+      </template>
       <template #empty>
         <a-empty description="此文件夹为空" class="state-empty-inline" />
       </template>
-    </vxe-table>
-    <div v-if="marqueeOverlayStyle" class="file-marquee" :style="marqueeOverlayStyle" />
+    </vxe-grid>
     <a-dropdown :open="fileMenuOpen" :trigger="['click']" @open-change="onFileMenuOpenChange">
       <span class="file-ctx-anchor" :style="fileMenuAnchorStyle" />
       <template #overlay>
@@ -339,10 +305,6 @@ function formatResolution(file: MediaFile): string {
   display: flex;
   flex-direction: column;
   user-select: none;
-
-  &.is-marquee {
-    cursor: crosshair;
-  }
 }
 
 .file-vxe-table {
@@ -371,15 +333,6 @@ function formatResolution(file: MediaFile): string {
     width: 100%;
     max-height: 100%;
   }
-}
-
-.file-marquee {
-  position: absolute;
-  z-index: 4;
-  box-sizing: border-box;
-  border: 1px solid var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
-  pointer-events: none;
 }
 
 .file-ctx-anchor {

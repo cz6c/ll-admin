@@ -6,25 +6,31 @@ import { albumConstantRoutes } from "@/router/album";
 
 export enum RouterEnum {
   // 相册首页 name
-  BASE_HOME_NAME = "AlbumGallery",
+  BASE_HOME_NAME = "AlbumIcloud",
   // 404
   BASE_NOT_FOUND_NAME = "NOT_FOUND"
 }
 
-// 路由表（相册独立应用：激活页 + 相册 + 兜底）
+// 路由表（相册独立应用：激活页 + iCloud 主页 + 本地相册 + 进度球 + 兜底）
 const routesList: AppRouteRecordRaw[] = [
-  { path: "/", name: "Root", redirect: "/album/gallery" },
+  { path: "/", name: "Root", redirect: "/album/icloud" },
   {
     path: "/license/activate",
     name: "LicenseActivate",
     component: () => import("@/views/license/ActivatePage.vue"),
     meta: { title: "激活", noCache: true }
   },
+  {
+    path: "/sync-float",
+    name: "SyncFloat",
+    component: () => import("@/views/syncFloat/index.vue"),
+    meta: { title: "同步进度", requiresLicense: true, noCache: true }
+  },
   ...albumConstantRoutes,
   {
     path: "/:pathMatch(.*)*",
     name: RouterEnum.BASE_NOT_FOUND_NAME,
-    redirect: "/album/gallery"
+    redirect: "/album/icloud"
   }
 ];
 

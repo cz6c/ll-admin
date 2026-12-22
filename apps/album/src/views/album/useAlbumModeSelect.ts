@@ -7,7 +7,6 @@ import type { Ref } from "vue";
 import type { AlbumPathRename } from "@/api/album";
 import type { AlbumDirIndex } from "./albumFileBrowser";
 import type { AlbumThumbPlacement } from "./albumDayLayout";
-import type { AlbumFilePlacement } from "./albumFileLayout";
 import type { MediaFile } from "./types";
 import { useAlbumFileSelect } from "./useAlbumFileSelect";
 import { useAlbumGridSelect, type AlbumSelectIntent } from "./useAlbumGridSelect";
@@ -22,7 +21,6 @@ export interface UseAlbumModeSelectOptions {
   /** 文件：全库 + cwd 索引 */
   allFiles: Ref<MediaFile[]>;
   dirIndex: Ref<AlbumDirIndex>;
-  filePlacements: Ref<AlbumFilePlacement[]>;
   cwdFolders: Ref<{ relPath: string }[]>;
   cwdFiles: Ref<MediaFile[]>;
 }
@@ -51,8 +49,6 @@ export function useAlbumModeSelect(options: UseAlbumModeSelectOptions) {
     intent: fileIntent,
     selectMode: fileSelectMode,
     orderedPaths: fileSelectedPaths,
-    marqueeStyle: fileMarqueeStyle,
-    marqueeActive: fileMarqueeActive,
     isSelected: isFileSelected,
     isFolderSelected,
     enterIntent: enterFileIntent,
@@ -61,24 +57,14 @@ export function useAlbumModeSelect(options: UseAlbumModeSelectOptions) {
     toggleFolder,
     setCwdAllSelected,
     removePaths: removeFilePaths,
-    remapPaths: remapFilePaths,
-    onPointerDown: onFilePointerDown,
-    onDragStart: onFileDragStart
-  } = useAlbumFileSelect(
-    options.allFiles,
-    options.dirIndex,
-    options.filePlacements,
-    options.cwdFolders,
-    options.cwdFiles
-  );
+    remapPaths: remapFilePaths
+  } = useAlbumFileSelect(options.allFiles, options.dirIndex, options.cwdFolders, options.cwdFiles);
 
   const isGallery = computed(() => options.viewMode.value === "gallery");
 
   const intent = computed(() => (isGallery.value ? galleryIntent.value : fileIntent.value));
   const selectMode = computed(() => (isGallery.value ? gallerySelectMode.value : fileSelectMode.value));
   const selectedPaths = computed(() => (isGallery.value ? gallerySelectedPaths.value : fileSelectedPaths.value));
-  const marqueeStyle = computed(() => (isGallery.value ? galleryMarqueeStyle.value : fileMarqueeStyle.value));
-  const marqueeActive = computed(() => (isGallery.value ? galleryMarqueeActive.value : fileMarqueeActive.value));
 
   function isSelected(path: string) {
     return isGallery.value ? isGallerySelected(path) : isFileSelected(path);
@@ -108,8 +94,8 @@ export function useAlbumModeSelect(options: UseAlbumModeSelectOptions) {
     intent,
     selectMode,
     selectedPaths,
-    marqueeStyle,
-    marqueeActive,
+    marqueeStyle: galleryMarqueeStyle,
+    marqueeActive: galleryMarqueeActive,
     isSelected,
     isFolderSelected,
     enterIntent,
@@ -121,8 +107,6 @@ export function useAlbumModeSelect(options: UseAlbumModeSelectOptions) {
     onGalleryDragStart,
     toggleFilePath,
     toggleFolder,
-    setCwdAllSelected,
-    onFilePointerDown,
-    onFileDragStart
+    setCwdAllSelected
   };
 }

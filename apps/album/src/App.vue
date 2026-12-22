@@ -34,7 +34,7 @@ const settingsStore = useSettingsStore();
 const { open: openCsSettings } = useCsSettingsModal();
 
 /** 激活页不展示顶栏/设置，避免未授权先改本机配置 */
-const showShellChrome = computed(() => route.path !== "/license/activate");
+const showShellChrome = computed(() => route.path !== "/license/activate" && route.path !== "/sync-float");
 
 useIcloudSyncBackgroundNotify();
 
@@ -61,8 +61,12 @@ function resolveAppNavigate(raw: string): string {
   switch (raw) {
     case "app-settings":
       return "__open_cs_settings__";
-    default:
+    case "album":
       return "/album/gallery";
+    case "icloud":
+      return "/album/icloud";
+    default:
+      return "/album/icloud";
   }
 }
 

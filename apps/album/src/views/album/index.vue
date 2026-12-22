@@ -2,7 +2,7 @@
   相册主页 — 图库 / 文件资源双模式
   职责：扫描根目录；图库模式按日宫格+图库筛+年份轴；文件模式面包屑+当前目录列表；两模式可切换
   主流程：discover 全库 → 图库筛（仅图库模式）→ 宫格挂最新年或 cwd 列表；
-  首启：未设根目录时先选保存目录，再打开左下角 iCloud 下载；同步完成后可回到图库查看
+  首启：未设根目录时可先选保存目录；备份入口在 iCloud 主页；本页可返回 iCloud
   右键：在资源管理器中显示（改拍摄时间 / 批量删本地 / Qzone 入口已摘，代码保留）
 -->
 <script setup lang="ts">
@@ -14,6 +14,7 @@ import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
 import AlbumThumbCard from "./components/AlbumThumbCard.vue";
 import AlbumFileBrowser from "./components/AlbumFileBrowser.vue";
+import AlbumListHeader from "./components/AlbumListHeader.vue";
 import AlbumYearAxis from "./components/AlbumYearAxis.vue";
 import {
   albumDirExists,
@@ -26,9 +27,7 @@ import {
 import { collectLibraryOptions, matchesLibrary } from "./albumLibrary";
 import { buildAlbumYearAxis, filterFilesByYearKeys } from "./albumYearAxis";
 import { buildAlbumDayLayout, DAY_HEADER_HEIGHT, findDaySectionAt, sliceVisibleDayLayout } from "./albumDayLayout";
-import type { AlbumFilePlacement } from "./albumFileLayout";
 import MediaViewer from "./components/MediaViewer.vue";
-import AlbumIcloudSync from "./icloudSync/index.vue";
 import DuplicateCleanupModal from "./components/DuplicateCleanupModal.vue";
 import { ALBUM_LAYOUT, computeAlbumGridLayout } from "./albumLayout";
 import { useAlbumModeSelect, type AlbumViewMode } from "./useAlbumModeSelect";
@@ -39,6 +38,9 @@ import type { MediaFile, MediaGroup } from "./types";
 
 defineOptions({ name: "AlbumGallery" });
 
+const router = useRouter();
+const route = useRoute();
+
 const VIEW_MODE_STORAGE_KEY = "album.viewMode";
 
 /** CS 桌面端才支持 opener 打开本地目录 */
@@ -47,6 +49,12 @@ const { open: openCsSettings } = useCsSettingsModal();
 
 const groups = ref<MediaGroup[]>([]);
 const rootDir = ref("");
+/**
+ * 首屏尚未判定根目录 / 完成首次扫描。
+ * rootDir、loading 初始都是空/假，若不单独门禁，刷新会先闪「先选保存目录」，
+ * 读完设置后、scan 置 loading 前又会闪「目录里还没有照片」。
+ */
+const bootstrapping = ref(true);
 const { gridGap: GAP, gridPadding: GRID_PADDING, bufferRows: BUFFER_ROWS } = ALBUM_LAYOUT;
 const viewerState = ref<{ groupIdx: number; fileIdx: number } | null>(null);
 const duplicateModalOpen = ref(false);
@@ -245,10 +253,8 @@ async function pickAlbumRootFromEmpty() {
   }
 }
 
-/** 同步结束后回到图库：先扫盘，再切到宫格浏览 */
-async function onViewGalleryFromSync() {
-  viewMode.value = "gallery";
-  if (rootDir.value) await scan();
+function goIcloudHome() {
+  void router.push("/album/icloud");
 }
 
 // ===== 按日分组虚拟滚动：只挂已加载年份；边缘再扩邻年 =====
@@ -305,8 +311,6 @@ const { loading, error, scanProgressPercent, scanProgressLabel, thumbsGenerating
     onScanComplete: onGalleryDataReloaded
   });
 
-/** 文件模式框选用：子组件回传全量格子坐标 */
-const filePlacements = ref<AlbumFilePlacement[]>([]);
 /** 图库框选宿主：thumb-canvas */
 const canvasEl = ref<HTMLElement | null>(null);
 
@@ -322,16 +326,13 @@ const {
   onGalleryDragStart,
   toggleFilePath,
   toggleFolder,
-  setCwdAllSelected,
-  onFilePointerDown,
-  onFileDragStart
+  setCwdAllSelected
 } = useAlbumModeSelect({
   viewMode,
   galleryFiles: displayFiles,
   galleryPlacements: thumbPlacements,
   allFiles: allMediaFiles,
   dirIndex,
-  filePlacements,
   cwdFolders,
   cwdFiles
 });
@@ -406,10 +407,6 @@ function onFileCheckAll(checked: boolean) {
   setCwdAllSelected(checked);
 }
 
-function onFileBrowserPointerDown(event: PointerEvent, host: { scrollEl: HTMLElement; canvasEl: HTMLElement }) {
-  onFilePointerDown(event, host);
-}
-
 const bufferPx = computed(() => Math.max(ALBUM_YEAR_EDGE_PX, BUFFER_ROWS * rowHeight.value));
 const visibleSlice = computed(() => sliceVisibleDayLayout(dayLayout.value, scrollTop.value, viewportHeight.value, bufferPx.value));
 const visibleSections = computed(() => visibleSlice.value.sections);
@@ -478,9 +475,17 @@ onMounted(async () => {
   window.addEventListener("keydown", onAlbumKey);
   unbindScanListeners = await bindScanListeners();
 
-  await loadSettings();
-  if (rootDir.value) {
-    await scan();
+  if (route.query.view === "gallery") {
+    viewMode.value = "gallery";
+  }
+
+  try {
+    await loadSettings();
+    if (rootDir.value) {
+      await scan(route.query.view === "gallery");
+    }
+  } finally {
+    bootstrapping.value = false;
   }
 });
 
@@ -493,8 +498,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="album-page">
-    <a-result v-if="!rootDir && !loading" status="info" title="先选保存目录" class="state-panel">
-      <template #subTitle>照片会保存到这个目录。选好后打开左下角云朵，登录 iCloud 即可下载。</template>
+    <!-- 设置未回、扫描未起时走同一套 loading，避免把「目录未知」画成「未选目录」 -->
+    <div v-if="bootstrapping || loading" class="state-panel state-loading">
+      <a-spin size="large" />
+      <p class="state-loading-tip">{{ bootstrapping && !loading ? "加载中..." : scanProgressLabel }}</p>
+      <a-progress v-if="showFullPageScanProgress" :percent="scanProgressPercent" class="scan-progress" />
+    </div>
+
+    <a-result v-else-if="!rootDir" status="info" title="先选保存目录" class="state-panel">
+      <template #subTitle>照片会保存到这个目录。选好后可返回 iCloud 主页登录下载。</template>
       <template #extra>
         <a-space>
           <a-button type="primary" @click="pickAlbumRootFromEmpty">选择保存目录</a-button>
@@ -502,12 +514,6 @@ onBeforeUnmount(() => {
         </a-space>
       </template>
     </a-result>
-
-    <div v-else-if="loading" class="state-panel state-loading">
-      <a-spin size="large" />
-      <p class="state-loading-tip">{{ scanProgressLabel }}</p>
-      <a-progress v-if="showFullPageScanProgress" :percent="scanProgressPercent" class="scan-progress" />
-    </div>
 
     <a-result v-else-if="error" status="error" :title="error" class="state-panel">
       <template #extra>
@@ -518,60 +524,33 @@ onBeforeUnmount(() => {
     <a-empty v-else-if="groups.length === 0" class="state-panel">
       <template #description>
         <p>这个目录里还没有照片。</p>
-        <p>打开左下角云朵，登录 iCloud 后即可下载。</p>
+        <p>返回 iCloud 主页登录后即可下载。</p>
+        <a-button type="primary" class="empty-icloud-btn" @click="goIcloudHome">返回 iCloud</a-button>
       </template>
     </a-empty>
 
     <div v-else class="album-layout">
       <main class="album-main">
-        <div class="album-toolbar">
-          <a-select
-            v-if="viewMode === 'gallery'"
-            v-model:value="libraryFilter"
-            class="album-library-filter"
-            allow-clear
-            placeholder="全部图库"
-            :options="librarySelectOptions"
-          />
-          <nav v-else class="album-file-crumbs" aria-label="当前路径">
-            <template v-for="(crumb, idx) in fileBreadcrumbs" :key="crumb.relPath">
-              <span v-if="idx > 0" class="crumb-sep" aria-hidden="true">/</span>
-              <button
-                type="button"
-                class="crumb-btn"
-                :class="{ 'is-current': idx === fileBreadcrumbs.length - 1 }"
-                :disabled="idx === fileBreadcrumbs.length - 1"
-                @click="navigateFileCwd(crumb.relPath)"
-              >
-                {{ crumb.title }}
-              </button>
-            </template>
-          </nav>
-          <span class="album-stats" :title="filteredStatsText">{{ filteredStatsText }}</span>
-          <div class="album-toolbar-actions">
-            <a-button shape="circle" :title="viewModeToggleTitle" @click="toggleViewMode">
-              <template #icon>
-                <CcIconifyIcon :icon="viewModeToggleIcon" width="16px" height="16px" />
-              </template>
-            </a-button>
-            <a-button shape="circle" title="清理重复下载" @click="duplicateModalOpen = true">
-              <template #icon>
-                <CcIconifyIcon icon="ant-design:clear-outlined" width="16px" height="16px" />
-              </template>
-            </a-button>
-            <a-button shape="circle" :loading="loading" title="刷新相册（强制重扫磁盘）" @click="scan(true)">
-              <template #icon>
-                <CcIconifyIcon icon="ant-design:reload-outlined" width="16px" height="16px" />
-              </template>
-            </a-button>
-          </div>
-        </div>
-
-        <div v-if="thumbsGenerating" class="thumb-progress-bar">
-          <span>{{ scanProgressLabel }}</span>
-          <a-progress :percent="scanProgressPercent" size="small" :show-info="false" class="thumb-progress-track" />
-        </div>
-
+        <!-- 宫格视图没有表格，头部仍在内容上方；文件视图的头部放进 AlbumFileBrowser 的 vxe-grid top 插槽 -->
+        <AlbumListHeader
+          v-if="viewMode === 'gallery'"
+          v-model:library-filter="libraryFilter"
+          :view-mode="viewMode"
+          :library-select-options="librarySelectOptions"
+          :file-breadcrumbs="fileBreadcrumbs"
+          :filtered-stats-text="filteredStatsText"
+          :view-mode-toggle-title="viewModeToggleTitle"
+          :view-mode-toggle-icon="viewModeToggleIcon"
+          :loading="loading"
+          :thumbs-generating="thumbsGenerating"
+          :scan-progress-label="scanProgressLabel"
+          :scan-progress-percent="scanProgressPercent"
+          @navigate="navigateFileCwd"
+          @go-icloud="goIcloudHome"
+          @toggle-view="toggleViewMode"
+          @open-duplicates="duplicateModalOpen = true"
+          @refresh="scan(true)"
+        />
         <div v-if="viewMode === 'gallery'" class="album-body">
           <AlbumYearAxis v-if="yearAxis.length > 0" :years="yearAxis" :active-year-key="activeYearKey" @select="focusYear" />
           <div class="album-grid-wrap">
@@ -605,18 +584,34 @@ onBeforeUnmount(() => {
           :select-mode="selectMode"
           :is-selected="isSelected"
           :is-folder-selected="isFolderSelected"
-          :marquee-style="marqueeStyle"
-          :marquee-active="marqueeActive"
-          @update:placements="filePlacements = $event"
           @enter-folder="onFileEnterFolder"
           @open="openViewer"
           @reveal="onRevealInExplorer"
           @toggle-file="onFileToggle"
           @toggle-folder="onFileToggleFolder"
           @check-all="onFileCheckAll"
-          @pointer-down="onFileBrowserPointerDown"
-          @drag-start="onFileDragStart"
-        />
+        >
+          <template #top>
+            <AlbumListHeader
+              v-model:library-filter="libraryFilter"
+              :view-mode="viewMode"
+              :library-select-options="librarySelectOptions"
+              :file-breadcrumbs="fileBreadcrumbs"
+              :filtered-stats-text="filteredStatsText"
+              :view-mode-toggle-title="viewModeToggleTitle"
+              :view-mode-toggle-icon="viewModeToggleIcon"
+              :loading="loading"
+              :thumbs-generating="thumbsGenerating"
+              :scan-progress-label="scanProgressLabel"
+              :scan-progress-percent="scanProgressPercent"
+              @navigate="navigateFileCwd"
+              @go-icloud="goIcloudHome"
+              @toggle-view="toggleViewMode"
+              @open-duplicates="duplicateModalOpen = true"
+              @refresh="scan(true)"
+            />
+          </template>
+        </AlbumFileBrowser>
       </main>
     </div>
 
@@ -629,7 +624,6 @@ onBeforeUnmount(() => {
       @erased-saved="onErasedSaved"
     />
 
-    <AlbumIcloudSync @view-gallery="onViewGalleryFromSync" />
 
     <DuplicateCleanupModal v-model:open="duplicateModalOpen" @deleted="onDuplicatesDeleted" />
   </div>
@@ -658,90 +652,6 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-.album-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.album-stats {
-  flex: 1;
-  min-width: 120px;
-  font-size: 14px;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.album-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.album-library-filter {
-  width: 220px;
-}
-
-.album-file-crumbs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: min(480px, 40vw);
-  font-size: 14px;
-}
-
-.crumb-sep {
-  color: var(--color-text-quaternary);
-  user-select: none;
-}
-
-.crumb-btn {
-  margin: 0;
-  padding: 0 2px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--color-primary);
-  cursor: pointer;
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  &.is-current,
-  &:disabled {
-    color: var(--color-text);
-    cursor: default;
-  }
-
-  &:not(:disabled):hover {
-    background: var(--color-fill-secondary);
-  }
-}
-
-.thumb-progress-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  border-bottom: 1px solid var(--border-color);
-}
-
-.thumb-progress-track {
-  flex: 1;
-  max-width: 200px;
-  margin: 0;
 }
 
 .state-panel {
@@ -776,6 +686,9 @@ onBeforeUnmount(() => {
   width: min(320px, 80vw);
 }
 
+.empty-icloud-btn {
+  margin-top: 12px;
+}
 .state-empty-inline {
   padding: 48px 0;
 }

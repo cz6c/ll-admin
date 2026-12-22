@@ -1,7 +1,7 @@
 <!--
   云相册备份助手独立壳（主窗内）
-  职责：承载相册页路由；主题跟随 App 全局强制暗黑（不再嵌套暗黑岛）
-  iCloud 同步已合并为相册页浮动触发区
+  职责：承载 iCloud 主页与本地相册；keep-alive 保留 iCloud 勾选/筛选/意图
+  主题跟随 App 全局强制暗黑
 -->
 <script setup lang="ts">
 defineOptions({ name: "AlbumLayout" });
@@ -10,7 +10,11 @@ defineOptions({ name: "AlbumLayout" });
 <template>
   <div class="album-shell">
     <main class="shell-main">
-      <router-view />
+      <router-view v-slot="{ Component }">
+        <keep-alive include="AlbumIcloudSync">
+          <component :is="Component" />
+        </keep-alive>
+      </router-view>
     </main>
   </div>
 </template>

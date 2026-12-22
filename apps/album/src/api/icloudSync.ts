@@ -218,6 +218,10 @@ export const ICLOUD_SYNC_CLOUD_DELETE_PROGRESS_EVENT = "icloud-sync://cloud-dele
 export interface IcloudSyncCloudDeleteProgressPayload {
   processed: number;
   total: number;
+  /** 删云整次结束时由 Rust 附带；前端进度球用于切到完成态 */
+  finished?: boolean;
+  /** 结束时失败项数；仅 finished 时有意义 */
+  failed?: number;
 }
 
 /** 云态变更后刷新 summary / 列表（catalog、下载完成等） */

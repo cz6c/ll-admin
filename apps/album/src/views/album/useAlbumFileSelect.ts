@@ -6,18 +6,10 @@
  */
 import type { Ref } from "vue";
 import { collectMediaUnderDir, type AlbumDirIndex, type AlbumRelDir } from "./albumFileBrowser";
-import type { AlbumFilePlacement } from "./albumFileLayout";
 import type { MediaFile } from "./types";
-import { MIN_MARQUEE_PX, useMarqueeDrag, type MarqueeBox } from "./useMarqueeDrag";
-import { offsetMarqueeBoxByScroll } from "./vxeTableMarqueeHost";
 import type { AlbumSelectIntent } from "./useAlbumGridSelect";
 
 export type { AlbumSelectIntent };
-
-export interface AlbumFileSelectHost {
-  scrollEl: HTMLElement;
-  canvasEl: HTMLElement;
-}
 
 function fileKey(path: string): string {
   return `file:${path}`;
@@ -38,14 +30,12 @@ function parseDirKey(key: string): string | null {
 /**
  * @param allFiles 全库媒体（展开后勾选序）
  * @param dirIndex 目录索引（执行时展开文件夹）
- * @param placements 当前 cwd 全量格子（框选）
  * @param cwdFolders 当前层文件夹（剪枝同级键）
  * @param cwdFiles 当前层媒体（剪枝同级键）
  */
 export function useAlbumFileSelect(
   allFiles: Ref<MediaFile[]>,
   dirIndex: Ref<AlbumDirIndex>,
-  placements: Ref<AlbumFilePlacement[]>,
   cwdFolders: Ref<{ relPath: string }[]>,
   cwdFiles: Ref<MediaFile[]>
 ) {
@@ -192,69 +182,10 @@ export function useAlbumFileSelect(
 
   watch([cwdFolders, cwdFiles], pruneToCwd);
 
-  let snapshot: Set<string> | null = null;
-  /** 框选期间宿主；表体既滚又当 frame 时要把视口坐标加上 scroll */
-  let marqueeHost: AlbumFileSelectHost | null = null;
-
-  /**
-   * vxe 表体同时是 scrollEl 与 canvasEl：选框是视口坐标，placements 是内容坐标
-   * 图库宫格仍用内层 canvas，不走这条
-   */
-  function contentMarqueeBox(box: MarqueeBox): MarqueeBox {
-    const host = marqueeHost;
-    if (!host || host.canvasEl !== host.scrollEl) return box;
-    return offsetMarqueeBoxByScroll(box, host.scrollEl);
-  }
-
-  /** 框选同级项并入：文件夹 / 文件各记自己的键 */
-  function applyMarquee(box: MarqueeBox) {
-    if (!intent.value) return;
-    if (box.width < MIN_MARQUEE_PX && box.height < MIN_MARQUEE_PX) {
-      if (snapshot) selectedKeys.value = new Set(snapshot);
-      return;
-    }
-    const hitBox = contentMarqueeBox(box);
-    const next = new Set(snapshot ?? []);
-    const boxRight = hitBox.left + hitBox.width;
-    const boxBottom = hitBox.top + hitBox.height;
-    for (const item of placements.value) {
-      if (item.left >= boxRight || item.left + item.width <= box.left) continue;
-      if (item.top >= boxBottom || item.top + item.height <= box.top) continue;
-      if (item.item.kind === "folder") next.add(dirKey(item.item.folder.relPath));
-      else next.add(fileKey(item.item.file.path));
-    }
-    selectedKeys.value = next;
-  }
-
-  const {
-    marqueeStyle,
-    marqueeActive,
-    onPointerDown: onMarqueePointerDown,
-    onDragStart
-  } = useMarqueeDrag({
-    onBegin() {
-      snapshot = new Set(selectedKeys.value);
-    },
-    onUpdate: applyMarquee,
-    onEnd(committed) {
-      if (!committed && snapshot) selectedKeys.value = new Set(snapshot);
-      snapshot = null;
-      marqueeHost = null;
-    }
-  });
-
-  function onPointerDown(event: PointerEvent, host: AlbumFileSelectHost) {
-    if (!intent.value) return;
-    marqueeHost = host;
-    onMarqueePointerDown(event, { scrollEl: host.scrollEl, frameEl: host.canvasEl });
-  }
-
   return {
     intent,
     selectMode,
     orderedPaths,
-    marqueeStyle,
-    marqueeActive,
     isSelected,
     isFolderSelected,
     enterIntent,
@@ -263,8 +194,6 @@ export function useAlbumFileSelect(
     toggleFolder,
     setCwdAllSelected,
     removePaths,
-    remapPaths,
-    onPointerDown,
-    onDragStart
+    remapPaths
   };
 }

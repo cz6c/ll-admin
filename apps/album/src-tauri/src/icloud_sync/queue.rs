@@ -1344,6 +1344,9 @@ pub fn set_task_status(
     emit_cloud_state_changed(app);
   }
   emit_task_status(app, conn, job_id);
+  if let Ok(payload) = build_job_status(conn, job_id) {
+    crate::sync_float::on_job_status(app, &payload);
+  }
   Ok(())
 }
 
@@ -1401,6 +1404,9 @@ pub async fn icloud_sync_start_job(
     set_job_catalog_counts(&conn, job_id)?;
     emit_cloud_state_changed(&app);
     emit_job_status(&app, &conn, job_id);
+    if let Ok(payload) = build_job_status(&conn, job_id) {
+      crate::sync_float::on_job_status(&app, &payload);
+    }
 
     try_claim_job(job_id)?;
     spawn_download_loop(app, job_id, client.clone());
@@ -1447,6 +1453,9 @@ pub async fn icloud_sync_resume_job(
     if let Some(output_dir) = get_job(&conn, job_id)?.map(|j| j.output_dir) {
       if reconcile_job_with_disk(&app, &conn, job_id, &output_dir)? {
         emit_job_status(&app, &conn, job_id);
+        if let Ok(payload) = build_job_status(&conn, job_id) {
+          crate::sync_float::on_job_status(&app, &payload);
+        }
         return Ok(());
       }
     }

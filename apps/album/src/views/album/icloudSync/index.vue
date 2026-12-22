@@ -1,26 +1,24 @@
 <!--
-  iCloud 同步模块入口（原 IcloudSyncFab）
-  职责：相册左下固定 FAB；抽屉工具栏 + 列表四态；意图先行（下载/移除）；忙时底栏进度
-  主流程：hydrate → FAB → 工具栏（批量下载 / 移除 + 早于某日筛选 + 文件名搜索 + 刷新）→ 列表；查看打开原图灯箱
-  意图：点功能 → 筛态 → checkbox/框选 → 再点执行；成功不自动退出；其它意图按钮禁用须先取消；删云失败项保留勾选
-  同步完成：底栏可去图库查看；有失败项时可按上次入队 id 重试（任务结束后失败行会回到待下载）
-  @note 方案 3：全量轻量元数据进内存；列表用 vxe-table 虚拟滚动；框选按几何命中全量 placements；列表不拉缩略图
+  iCloud 同步主页
+  职责：整页登录 / 云端列表 / 意图先行（下载/移除）；忙时底栏进度；桌面进度球由 Rust 控制
+  主流程：hydrate → 保存目录 → 登录 → 工具栏（批量下载 / 移除 + 早于某日筛选 + 文件名搜索 + 刷新）→ 列表；查看打开原图灯箱
+  意图：点功能 → 筛态 → checkbox/点行 → 再点执行；成功不自动退出；其它意图按钮禁用须先取消；删云失败项保留勾选
+  同步完成：底栏可去本地相册查看；有失败项时可按上次入队 id 重试（任务结束后失败行会回到待下载）
+  @note 方案 3：全量轻量元数据进内存；列表用 vxe-grid 虚拟滚动；列表不拉缩略图
 -->
 <script setup lang="ts">
 import IcloudSyncAuthPanel from "./components/IcloudSyncAuthPanel.vue";
 import IcloudOriginalViewer from "./components/IcloudOriginalViewer.vue";
 import IcloudSyncFooter from "./components/IcloudSyncFooter.vue";
-import SyncFabWave from "../cloudSync/components/SyncFabWave.vue";
-import SyncFabShell from "../cloudSync/components/SyncFabShell.vue";
+import { getAlbumSettings, saveAlbumSettings } from "@/api/album";
+import { open } from "@tauri-apps/plugin-dialog";
+import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import type { CloudSyncDeleteNormalizedResult } from "../cloudSync/cloudSyncDelete";
 import { useIcloudCloudDeleteRunner } from "../cloudSync/useCloudSyncDeleteRunner";
 import { useCloudSyncIntent } from "../cloudSync/useCloudSyncIntent";
 import { cloudStateTagColor } from "../cloudSync/cloudSyncStateDisplay";
 import { loadIcloudSyncCloudList } from "./loadIcloudSyncCloudList";
-import { MIN_MARQUEE_PX, useMarqueeDrag } from "../useMarqueeDrag";
-import { buildIcloudCloudListLayout, hitTestIcloudCloudPlacements, ICLOUD_CLOUD_LIST } from "./icloudSyncCloudLayout";
-import { marqueeStyleOnHost, offsetMarqueeBoxByScroll, queryVxeTableBodyWrapper } from "../vxeTableMarqueeHost";
-import type { VxeTableEvents, VxeTableInstance } from "vxe-table";
+import type { VxeGridInstance, VxeGridPropTypes, VxeTableEvents } from "vxe-table";
 import {
   deleteIcloudSyncAssets,
   formatIcloudSyncError,
@@ -49,10 +47,8 @@ import { isTauri } from "@/utils/tauri";
 
 defineOptions({ name: "AlbumIcloudSync" });
 
-const emit = defineEmits<{
-  /** 同步完成后回到本地图库浏览 */
-  viewGallery: [];
-}>();
+const router = useRouter();
+const { open: openCsSettings } = useCsSettingsModal();
 
 type CloudListDisplayRow = IcloudSyncCloudListRow & {
   displayFilename: string;
@@ -66,7 +62,6 @@ type CloudListDisplayRow = IcloudSyncCloudListRow & {
 };
 
 const {
-  fabState,
   isLoggedIn,
   maskedCurrentAppleId,
   cloudStateTick,
@@ -90,11 +85,19 @@ const {
   takeCatalogRefreshAfterLogin
 } = useIcloudSyncJob();
 
-const drawerOpen = ref(false);
 const loggingOut = ref(false);
+/** 页面在 keep-alive 下是否处于激活态；进入主页时刷账号与列表 */
+const pageVisible = ref(true);
+/** 保存目录（下载落在 rootDir/iCloudSync） */
+const rootDir = ref("");
+/**
+ * 首屏尚未读完相册设置。
+ * 若不门禁，刷新会先闪「先选保存目录」。
+ */
+const bootstrapping = ref(true);
 
-/** 抽屉打开且未登录：内嵌登录面板（替代原弹窗） */
-const authPanelActive = computed(() => drawerOpen.value && !isLoggedIn.value);
+/** 页面可见且未登录：内嵌登录面板 */
+const authPanelActive = computed(() => pageVisible.value && !isLoggedIn.value);
 
 /** 轻量全量单次拉取上限（与 Rust clamp 一致） */
 const CLOUD_META_CHUNK = 2000;
@@ -325,16 +328,15 @@ function onCloudCellClick(row: CloudListDisplayRow) {
 }
 
 const cloudTableWrapRef = ref<HTMLElement | null>(null);
-const cloudTableRef = ref<VxeTableInstance<CloudListDisplayRow> | null>(null);
-const { width: cloudTableWrapWidth, height: cloudTableWrapHeight } = useElementSize(cloudTableWrapRef);
+/** 列表头部在 vxe-grid top 插槽内；加载遮罩按它的高度只盖表格区域 */
+const cloudToolbarRef = ref<HTMLElement | null>(null);
+const { height: cloudToolbarHeight } = useElementSize(cloudToolbarRef);
+/** 遮罩从列表头部下方（含 16px 间距）开始，只盖表格 */
+const cloudLoadingTop = computed(() => Math.ceil(cloudToolbarHeight.value) + 16 + "px");
+const cloudTableRef = ref<VxeGridInstance<CloudListDisplayRow> | null>(null);
+const { height: cloudTableWrapHeight } = useElementSize(cloudTableWrapRef);
 /** vxe 百分比高度依赖父节点实高；抽屉里用 wrap 实测像素，避免 spin/百分比把表体压扁 */
 const cloudTableHeight = computed(() => Math.max(0, Math.floor(cloudTableWrapHeight.value)));
-
-const cloudFullLayout = computed(() => buildIcloudCloudListLayout(cloudRows.value, Math.max(0, cloudTableWrapWidth.value)));
-
-const cloudMarqueeOverlayStyle = computed(() =>
-  marqueeStyleOnHost(cloudMarqueeStyle.value, cloudTableWrapRef.value, queryVxeTableBodyWrapper(cloudTableWrapRef.value))
-);
 
 /** catalog/首屏数据就绪后滚回顶，避免刷新后停在旧偏移 */
 function scrollCloudGridToTop() {
@@ -360,70 +362,6 @@ watch(cloudTableHeight, h => {
   if (h > 0) void cloudTableRef.value?.recalculate();
 });
 
-/** 框选开始前的勾选快照；拖太短或取消时还原 */
-let cloudSelectSnapshot: { keys: string[]; rows: Map<string, CloudListDisplayRow> } | null = null;
-
-/**
- * 框选累加：几何命中全量 placements（不依赖虚拟未挂载的 DOM）
- */
-function applyCloudMarquee(keys: string[]) {
-  const nextMap = new Map<string, CloudListDisplayRow>();
-  if (cloudSelectSnapshot) {
-    for (const [key, row] of cloudSelectSnapshot.rows) {
-      nextMap.set(key, row);
-    }
-  }
-  const want = new Set(keys);
-  for (const row of cloudRows.value) {
-    if (!want.has(row.rowKey) || !canSelectCloudRow(row)) continue;
-    nextMap.set(row.rowKey, row);
-  }
-  cloudSelectedKeys.value = [...nextMap.keys()];
-  cloudSelectedRowsByKey.value = nextMap;
-}
-
-function restoreCloudSelectSnapshot() {
-  if (!cloudSelectSnapshot) return;
-  cloudSelectedKeys.value = [...cloudSelectSnapshot.keys];
-  cloudSelectedRowsByKey.value = new Map(cloudSelectSnapshot.rows);
-}
-
-const {
-  marqueeStyle: cloudMarqueeStyle,
-  marqueeActive: cloudMarqueeActive,
-  onPointerDown: onCloudMarqueePointerDown,
-  onDragStart: onCloudDragStart
-} = useMarqueeDrag({
-  onBegin() {
-    cloudSelectSnapshot = {
-      keys: [...cloudSelectedKeys.value],
-      rows: new Map(cloudSelectedRowsByKey.value)
-    };
-  },
-  onUpdate(box) {
-    if (box.width < MIN_MARQUEE_PX && box.height < MIN_MARQUEE_PX) {
-      restoreCloudSelectSnapshot();
-      return;
-    }
-    const body = queryVxeTableBodyWrapper(cloudTableWrapRef.value);
-    // 表体既滚又当 frame：选框是视口坐标，placements 按行号铺内容坐标
-    const hitBox = body ? offsetMarqueeBoxByScroll(box, body) : box;
-    applyCloudMarquee(hitTestIcloudCloudPlacements(cloudFullLayout.value.placements, hitBox));
-  },
-  onEnd(committed) {
-    if (!committed) restoreCloudSelectSnapshot();
-    cloudSelectSnapshot = null;
-  }
-});
-
-function onCloudPointerDown(event: PointerEvent) {
-  if (!canManageCloudSpace.value || !intent.value) return;
-  const body = queryVxeTableBodyWrapper(cloudTableWrapRef.value);
-  if (!body) return;
-  if (!body.contains(event.target as Node)) return;
-  onCloudMarqueePointerDown(event, { scrollEl: body, frameEl: body });
-}
-
 function cloudRowClassName({ row }: { row: CloudListDisplayRow }): string {
   if (!selectMode.value) return "";
   return isCloudRowSelected(row) ? "is-cloud-selected" : "";
@@ -439,7 +377,7 @@ let syncingCloudCheckbox = false;
 
 /**
  * 按 cloudSelectedKeys 重写表格勾选
- * @note 框选/点行/全选按钮也会改 key，必须回写避免 checkbox 与行高亮各走一套
+ * @note 点行/全选按钮也会改 key，必须回写避免 checkbox 与行高亮各走一套
  */
 async function syncCloudCheckboxRows() {
   const table = cloudTableRef.value;
@@ -489,6 +427,23 @@ function cloudCheckboxCheckMethod({ row }: { row: CloudListDisplayRow }): boolea
 
 /** 表格 checkbox 展示配置；勾选真相仍在 cloudSelectedKeys */
 const cloudCheckboxConfig = { highlight: true, checkMethod: cloudCheckboxCheckMethod };
+
+/**
+ * 云列表列配置
+ * @note vxe-grid 不接管 vxe-column 子节点，列改为配置声明，单元格内容走命名插槽
+ */
+const cloudGridColumns = computed<VxeGridPropTypes.Columns<CloudListDisplayRow>>(() => {
+  const columns: VxeGridPropTypes.Columns<CloudListDisplayRow> = [];
+  if (selectMode.value) columns.push({ type: "checkbox", width: 48, align: "center", headerAlign: "center" });
+  columns.push(
+    { field: "displayFilename", title: "名称", minWidth: 140, slots: { default: "cloudFilename" } },
+    { field: "mediaKind", title: "类型", width: 72, slots: { default: "cloudKind" } },
+    { field: "captureAt", title: "拍摄时间", width: 144, slots: { default: "cloudCaptureAt" } },
+    { field: "displayStateLabel", title: "状态", width: 96, slots: { default: "cloudState" } },
+    { field: "action", title: "操作", width: 72, align: "center", headerAlign: "center", slots: { default: "cloudAction" } }
+  );
+  return columns;
+});
 
 function cloudRowTitle(row: CloudListDisplayRow): string {
   return [row.displayFilename, `${formatSortKeyTime(row.captureAt ?? row.sortKey)} · ${row.displayStateLabel}`, cloudStateTooltip(row)]
@@ -640,7 +595,7 @@ async function refreshCloudAssets(opts?: { silent?: boolean }) {
 
 /** 抽屉打开且已登录时刷新列表 */
 function refreshCloudIfVisible(opts?: { silent?: boolean }) {
-  if (!drawerOpen.value || !isLoggedIn.value) return;
+  if (!pageVisible.value || !isLoggedIn.value) return;
   void refreshCloudAssets(opts);
 }
 
@@ -649,7 +604,7 @@ function refreshCloudIfVisible(opts?: { silent?: boolean }) {
  * @note 重新登录后本次必刷一次；否则仅 total=0 或尚无 lastCatalogAt 时触发
  */
 async function maybeAutoRefreshCatalogIfNeeded() {
-  if (!drawerOpen.value || !isLoggedIn.value || !canManageCloudSpace.value) return;
+  if (!pageVisible.value || !isLoggedIn.value || !canManageCloudSpace.value) return;
   if (refreshingCatalog.value || isCataloging.value) return;
   const forceAfterLogin = takeCatalogRefreshAfterLogin();
   if (!forceAfterLogin) {
@@ -661,9 +616,9 @@ async function maybeAutoRefreshCatalogIfNeeded() {
   await onRefreshCatalog();
 }
 
-/** 开抽屉：先读本地列表，必要时自动拉 iCloud 目录 */
+/** 进入主页：先读本地列表，必要时自动拉 iCloud 目录 */
 async function bootstrapCloudDrawer() {
-  if (!drawerOpen.value || !isLoggedIn.value) return;
+  if (!pageVisible.value || !isLoggedIn.value) return;
   await refreshCloudAssets();
   await maybeAutoRefreshCatalogIfNeeded();
 }
@@ -796,10 +751,9 @@ watch(captureBeforeDate, () => {
   void refreshCloudAssets();
 });
 
-/** 同步结束后回到图库；关抽屉避免挡住宫格 */
-function onViewGalleryFromFooter() {
-  drawerOpen.value = false;
-  emit("viewGallery");
+/** 同步结束后进入本地相册并切到宫格浏览 */
+async function onViewGalleryFromFooter() {
+  await router.push({ path: "/album/gallery", query: { view: "gallery" } });
 }
 
 /**
@@ -820,15 +774,6 @@ async function onRetryFailedDownloads() {
   }
 }
 
-// 关抽屉仅隐藏面板，不退出批量意图/勾选；登出见 clearCloudDrawerCache
-watch(drawerOpen, open => {
-  if (!open) return;
-  // A′：开抽屉只刷 settings 展示，不 auth_probe
-  void refreshAccountSettings();
-  syncIcloudFooterSessionWithJob();
-  void bootstrapCloudDrawer();
-});
-
 watch(isLoggedIn, loggedIn => {
   if (!loggedIn) {
     footerSessionActive.value = false;
@@ -848,19 +793,6 @@ watch(cloudStateTick, () => refreshCloudIfVisible({ silent: true }));
 const throttledRefreshOnDownload = useThrottleFn(() => refreshCloudIfVisible({ silent: true }), 1200, true, true);
 watch(downloadProgressTick, throttledRefreshOnDownload);
 
-const iconName = computed(() => "mdi:cloud-outline");
-
-/** 仅同步、删除任务显示水波；catalog / 空闲保持云朵 */
-const showProgress = computed(() => {
-  if (deleteRunner.isRunning.value) return true;
-  if (!isSyncTask.value) return false;
-  return fabState.value.color === "processing" || fabState.value.color === "warning";
-});
-
-const fabWavePercent = computed(() => (deleteRunner.isRunning.value ? deleteRunner.percent.value : fabState.value.percent));
-const fabWaveTone = computed(() => (deleteRunner.isRunning.value ? "processing" : fabState.value.color));
-const fabTitle = computed(() => (deleteRunner.isRunning.value ? `移除 ${deleteRunner.percent.value}%` : fabState.value.label));
-
 async function onLogout() {
   loggingOut.value = true;
   try {
@@ -872,265 +804,340 @@ async function onLogout() {
   }
 }
 
-onMounted(() => {
-  if (isTauri()) void hydrateFromStorage();
+async function loadRootDir() {
+  if (!isTauri()) {
+    rootDir.value = "";
+    return;
+  }
+  try {
+    const settings = await getAlbumSettings();
+    rootDir.value = settings.rootDir?.trim() ?? "";
+  } catch {
+    rootDir.value = "";
+  }
+}
+
+async function openAlbumSettingsFromEmpty() {
+  openCsSettings({
+    onSaved: async () => {
+      await loadRootDir();
+      if (rootDir.value && isLoggedIn.value) {
+        void bootstrapCloudDrawer();
+      }
+    }
+  });
+}
+
+/** 首启直接选保存目录；选好后本页继续登录下载 */
+async function pickAlbumRootFromEmpty() {
+  if (!isTauri()) {
+    await openAlbumSettingsFromEmpty();
+    return;
+  }
+  try {
+    const selected = await open({ directory: true, multiple: false, title: "选择保存目录" });
+    if (typeof selected !== "string" || !selected.trim()) return;
+    await saveAlbumSettings({ rootDir: selected.trim() });
+    await loadRootDir();
+    if (rootDir.value && isLoggedIn.value) {
+      void bootstrapCloudDrawer();
+    }
+  } catch (e) {
+    $feedback.message.error(e instanceof Error ? e.message : String(e) || "保存目录失败");
+  }
+}
+
+function goLocalAlbum() {
+  void router.push("/album/gallery");
+}
+
+/** 进入 / 回到本页：刷账号展示，必要时拉列表 */
+function activatePage() {
+  pageVisible.value = true;
+  void refreshAccountSettings();
+  syncIcloudFooterSessionWithJob();
+  if (rootDir.value) {
+    void bootstrapCloudDrawer();
+  }
+}
+
+onMounted(async () => {
+  try {
+    if (isTauri()) {
+      await Promise.all([hydrateFromStorage(), loadRootDir()]);
+    }
+  } finally {
+    bootstrapping.value = false;
+  }
+  activatePage();
+});
+
+onActivated(() => {
+  if (bootstrapping.value) return;
+  void loadRootDir().then(() => activatePage());
+});
+
+onDeactivated(() => {
+  pageVisible.value = false;
 });
 </script>
 
 <template>
-  <SyncFabShell v-model:drawer-open="drawerOpen" :fab-stack-index="1" drawer-title="iCloud 下载" drawer-class="icloud-sync-drawer">
-    <template #fab>
-      <a-button class="fab-btn" :class="`fab-${deleteRunner.isRunning.value ? 'processing' : fabState.color}`" shape="circle" size="large" :title="fabTitle">
-        <SyncFabWave v-if="showProgress" :percent="fabWavePercent" :tone="fabWaveTone" :size="46" />
-        <CcIconifyIcon v-else :icon="iconName" width="28" height="28" />
-      </a-button>
-    </template>
+  <div class="icloud-page">
+    <div v-if="bootstrapping" class="state-panel state-loading">
+      <a-spin size="large" />
+      <p class="state-loading-tip">加载中...</p>
+    </div>
 
-    <template #drawer-extra>
-      <a-space v-if="isLoggedIn" :size="8" align="center">
-        <div class="drawer-extra-tag">
-          当前登录：<span>{{ maskedCurrentAppleId }}</span>
+    <a-result v-else-if="!rootDir" status="info" title="先选保存目录" class="state-panel">
+      <template #subTitle>照片会保存到这个目录下的 iCloudSync。选好后在本页登录 iCloud 即可下载。</template>
+      <template #extra>
+        <a-space>
+          <a-button type="primary" @click="pickAlbumRootFromEmpty">选择保存目录</a-button>
+          <a-button @click="openAlbumSettingsFromEmpty">更多设置</a-button>
+          <a-button @click="goLocalAlbum">本地相册</a-button>
+        </a-space>
+      </template>
+    </a-result>
+
+    <div v-else class="icloud-page-body">
+      <header class="icloud-page-header">
+        <div class="icloud-page-title-wrap">
+          <h1 class="icloud-page-title">iCloud 下载</h1>
+          <p v-if="isLoggedIn" class="icloud-page-account">
+            当前登录：<span>{{ maskedCurrentAppleId }}</span>
+            <a-button type="link" size="small" danger :loading="loggingOut" @click="onLogout">退出</a-button>
+          </p>
         </div>
-        <a-button type="link" size="small" danger :loading="loggingOut" @click="onLogout">退出</a-button>
-      </a-space>
-    </template>
+        <a-button type="default" @click="goLocalAlbum">
+          <template #icon>
+            <CcIconifyIcon icon="ant-design:folder-open-outlined" width="16px" height="16px" />
+          </template>
+          本地相册
+        </a-button>
+      </header>
 
-    <div class="drawer-body">
-      <IcloudSyncAuthPanel v-if="!isLoggedIn" :active="authPanelActive" @logged-in="onLoggedIn" />
+      <div class="drawer-body">
+        <IcloudSyncAuthPanel v-if="!isLoggedIn" :active="authPanelActive" @logged-in="onLoggedIn" />
 
-      <template v-else>
-        <div class="cloud-toolbar">
-          <div class="toolbar-actions">
-            <div class="toolbar-left">
-              <a-tooltip
-                v-bind="
-                  !canManageCloudSpace
-                    ? { title: TASK_BUSY_HINT }
-                    : intent && intent !== 'download'
-                      ? { title: '请先取消当前操作' }
-                      : { title: '挑选待下载项后再下' }
-                "
-                placement="bottom"
-              >
-                <a-button
-                  type="primary"
-                  :loading="starting && intent === 'download'"
-                  :disabled="!canManageCloudSpace || (!!intent && intent !== 'download')"
-                  @click="onDownloadIntentClick"
-                >
-                  {{ downloadIntentLabel }}
-                </a-button>
-              </a-tooltip>
-              <a-tooltip
-                v-bind="
-                  !canManageCloudSpace
-                    ? { title: TASK_BUSY_HINT }
-                    : intent && intent !== 'delete'
-                      ? { title: '请先取消当前操作' }
-                      : { title: '挑选已下载项后从 iCloud 移除' }
-                "
-                placement="bottom"
-              >
-                <a-button
-                  danger
-                  :type="intent !== 'delete' ? 'default' : 'primary'"
-                  :loading="deletingCloud"
-                  :disabled="!canManageCloudSpace || (!!intent && intent !== 'delete')"
-                  @click="onDeleteIntentClick"
-                >
-                  {{ deleteIntentLabel }}
-                </a-button>
-              </a-tooltip>
-              <a-tooltip v-if="intent" :title="intent === 'delete' ? '勾选列表中全部已下载项' : '勾选列表中全部待下载项'" placement="bottom">
-                <a-button @click="selectAllCloudRowsForIntent">{{ selectAllIntentLabel }}</a-button>
-              </a-tooltip>
-              <a-button v-if="intent" @click="exitIntent">取消</a-button>
-            </div>
-            <div class="toolbar-right">
-              <a-date-picker
-                v-model:value="captureBeforeDate"
-                allow-clear
-                placeholder="早于该日"
-                class="toolbar-capture-before"
-                :presets="captureBeforePresets"
-              />
-              <a-input-search v-model:value="filenameKeyword" allow-clear placeholder="搜索文件名" class="toolbar-filename-search" />
-              <p class="toolbar-meta">
-                <span>{{ cloudToolbarCatalogHint }}</span>
-                <template v-if="cloudToolbarCountHint">
-                  <span class="toolbar-meta-sep">·</span>
-                  <span>{{ cloudToolbarCountHint }}</span>
-                </template>
-              </p>
-              <a-button
-                shape="circle"
-                :loading="refreshingCatalog"
-                :disabled="!canManageCloudSpace"
-                :title="canManageCloudSpace ? '' : TASK_BUSY_HINT"
-                @click="onRefreshCatalogClick()"
-              >
-                <template #icon>
-                  <CcIconifyIcon icon="ant-design:reload-outlined" width="16px" height="16px" />
-                </template>
-              </a-button>
-            </div>
-          </div>
-          <p v-if="intentActionHint" class="toolbar-intent-hint">{{ intentActionHint }}</p>
-        </div>
-
-        <div
-          ref="cloudTableWrapRef"
-          class="cloud-grid-wrap"
-          :class="{ 'is-marquee': cloudMarqueeActive, 'select-mode': selectMode }"
-          :aria-busy="loadingCloud || isCataloging"
-          @pointerdown="onCloudPointerDown"
-          @dragstart="onCloudDragStart"
-        >
-          <vxe-table
-            v-if="cloudTableHeight > 0"
-            ref="cloudTableRef"
-            class="cloud-vxe-table"
-            :height="cloudTableHeight"
-            :data="cloudRows"
-            :row-config="{ keyField: 'rowKey', isHover: true, height: ICLOUD_CLOUD_LIST.rowHeight }"
-            :cell-config="{ height: ICLOUD_CLOUD_LIST.rowHeight }"
-            :row-class-name="cloudRowClassName"
-            :virtual-y-config="{ enabled: true, gt: 60 }"
-            :checkbox-config="cloudCheckboxConfig"
-            :empty-text="cloudGridEmptyHint"
-            @cell-click="onCloudTableCellClick"
-            @checkbox-change="onCloudCheckboxChange"
-            @checkbox-all="onCloudCheckboxAll"
-          >
-            <vxe-column v-if="selectMode" type="checkbox" width="48" align="center" header-align="center" />
-            <vxe-column field="displayFilename" title="名称" min-width="140">
-              <template #default="{ row }">
+        <template v-else>
+          <div ref="cloudTableWrapRef" class="cloud-grid-wrap" :class="{ 'select-mode': selectMode }" :aria-busy="loadingCloud || isCataloging">
+            <vxe-grid
+              v-if="cloudTableHeight > 0"
+              ref="cloudTableRef"
+              class="cloud-vxe-table"
+              :columns="cloudGridColumns"
+              :height="cloudTableHeight"
+              :data="cloudRows"
+              :row-config="{ keyField: 'rowKey', isHover: true, height: 48 }"
+              :cell-config="{ height: 48 }"
+              :row-class-name="cloudRowClassName"
+              :virtual-y-config="{ enabled: true, gt: 60 }"
+              :checkbox-config="cloudCheckboxConfig"
+              :empty-text="cloudGridEmptyHint"
+              @cell-click="onCloudTableCellClick"
+              @checkbox-change="onCloudCheckboxChange"
+              @checkbox-all="onCloudCheckboxAll"
+            >
+              <template #top>
+                <div ref="cloudToolbarRef" class="cloud-toolbar">
+                  <div class="toolbar-actions">
+                    <div class="toolbar-left">
+                      <a-tooltip
+                        v-bind="
+                          !canManageCloudSpace
+                            ? { title: TASK_BUSY_HINT }
+                            : intent && intent !== 'download'
+                              ? { title: '请先取消当前操作' }
+                              : { title: '挑选待下载项后再下' }
+                        "
+                        placement="bottom"
+                      >
+                        <a-button
+                          type="primary"
+                          :loading="starting && intent === 'download'"
+                          :disabled="!canManageCloudSpace || (!!intent && intent !== 'download')"
+                          @click="onDownloadIntentClick"
+                        >
+                          {{ downloadIntentLabel }}
+                        </a-button>
+                      </a-tooltip>
+                      <a-tooltip
+                        v-bind="
+                          !canManageCloudSpace
+                            ? { title: TASK_BUSY_HINT }
+                            : intent && intent !== 'delete'
+                              ? { title: '请先取消当前操作' }
+                              : { title: '挑选已下载项后从 iCloud 移除' }
+                        "
+                        placement="bottom"
+                      >
+                        <a-button
+                          danger
+                          :type="intent !== 'delete' ? 'default' : 'primary'"
+                          :loading="deletingCloud"
+                          :disabled="!canManageCloudSpace || (!!intent && intent !== 'delete')"
+                          @click="onDeleteIntentClick"
+                        >
+                          {{ deleteIntentLabel }}
+                        </a-button>
+                      </a-tooltip>
+                      <a-tooltip v-if="intent" :title="intent === 'delete' ? '勾选列表中全部已下载项' : '勾选列表中全部待下载项'" placement="bottom">
+                        <a-button @click="selectAllCloudRowsForIntent">{{ selectAllIntentLabel }}</a-button>
+                      </a-tooltip>
+                      <a-button v-if="intent" @click="exitIntent">取消</a-button>
+                    </div>
+                    <div class="toolbar-right">
+                      <a-date-picker
+                        v-model:value="captureBeforeDate"
+                        allow-clear
+                        placeholder="早于该日"
+                        class="toolbar-capture-before"
+                        :presets="captureBeforePresets"
+                      />
+                      <a-input-search v-model:value="filenameKeyword" allow-clear placeholder="搜索文件名" class="toolbar-filename-search" />
+                      <p class="toolbar-meta">
+                        <span>{{ cloudToolbarCatalogHint }}</span>
+                        <template v-if="cloudToolbarCountHint">
+                          <span class="toolbar-meta-sep">·</span>
+                          <span>{{ cloudToolbarCountHint }}</span>
+                        </template>
+                      </p>
+                      <a-button
+                        shape="circle"
+                        :loading="refreshingCatalog"
+                        :disabled="!canManageCloudSpace"
+                        :title="canManageCloudSpace ? '' : TASK_BUSY_HINT"
+                        @click="onRefreshCatalogClick()"
+                      >
+                        <template #icon>
+                          <CcIconifyIcon icon="ant-design:reload-outlined" width="16px" height="16px" />
+                        </template>
+                      </a-button>
+                    </div>
+                  </div>
+                  <p v-if="intentActionHint" class="toolbar-intent-hint">{{ intentActionHint }}</p>
+                </div>
+              </template>
+              <template #cloudFilename="{ row }">
                 <span :title="cloudRowTitle(row)">
                   <span v-if="row.isHidden" class="cell-flag" title="iCloud 隐藏相册">隐藏</span>
                   <span v-if="row.isShared" class="cell-flag" title="iCloud 共享图库">共享</span>
                   {{ row.displayFilename }}
                 </span>
               </template>
-            </vxe-column>
-            <vxe-column field="mediaKind" title="类型" width="72">
-              <template #default="{ row }">
+              <template #cloudKind="{ row }">
                 {{ cloudKindLabel(row) }}
               </template>
-            </vxe-column>
-            <vxe-column field="captureAt" title="拍摄时间" width="144">
-              <template #default="{ row }">
+              <template #cloudCaptureAt="{ row }">
                 {{ formatSortKeyTime(row.captureAt ?? row.sortKey) }}
               </template>
-            </vxe-column>
-            <vxe-column field="displayStateLabel" title="状态" width="96">
-              <template #default="{ row }">
+              <template #cloudState="{ row }">
                 <a-tag :color="row.displayStateTagColor" :bordered="false">{{ row.displayStateLabel }}</a-tag>
               </template>
-            </vxe-column>
-            <vxe-column field="action" title="操作" width="72" align="center" header-align="center">
-              <template #default="{ row }">
+              <template #cloudAction="{ row }">
                 <a-button type="link" size="small" @click.stop="openCloudPreview(row)">查看</a-button>
               </template>
-            </vxe-column>
-            <template #empty>
-              <a-empty :description="cloudGridEmptyHint" :image="false" />
-            </template>
-          </vxe-table>
-          <div v-if="loadingCloud || isCataloging" class="cloud-grid-loading">
-            <a-spin :tip="isCataloging ? '正在拉取 iCloud 图库…' : '正在加载列表…'" />
+              <template #empty>
+                <a-empty :description="cloudGridEmptyHint" :image="false" />
+              </template>
+            </vxe-grid>
+            <div v-if="loadingCloud || isCataloging" class="cloud-grid-loading" :style="{ top: cloudLoadingTop }">
+              <a-spin :tip="isCataloging ? '正在拉取 iCloud 图库…' : '正在加载列表…'" />
+            </div>
           </div>
-          <div v-if="cloudMarqueeOverlayStyle" class="sync-marquee" :style="cloudMarqueeOverlayStyle" />
-        </div>
 
-        <IcloudSyncFooter
-          :session-active="footerSessionActive"
-          @dismiss="onDismissSyncFooter"
-          @view-gallery="onViewGalleryFromFooter"
-          @retry-failed="onRetryFailedDownloads"
-        />
-      </template>
+          <IcloudSyncFooter
+            :session-active="footerSessionActive"
+            @dismiss="onDismissSyncFooter"
+            @view-gallery="onViewGalleryFromFooter"
+            @retry-failed="onRetryFailedDownloads"
+          />
+        </template>
+      </div>
+      <IcloudOriginalViewer
+        v-if="previewIndex != null"
+        :rows="cloudRows"
+        :index="previewIndex"
+        @close="closeCloudPreview"
+        @update:index="previewIndex = $event"
+      />
     </div>
-    <IcloudOriginalViewer
-      v-if="previewIndex != null"
-      :rows="cloudRows"
-      :index="previewIndex"
-      @close="closeCloudPreview"
-      @update:index="previewIndex = $event"
-    />
-  </SyncFabShell>
+  </div>
 </template>
 
 <style scoped lang="scss">
-.fab-btn {
-  width: 58px;
-  height: 58px;
-  padding: 0;
-  cursor: inherit;
-  background: var(--color-bg-container);
+.icloud-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  background: var(--fill-color);
+  color: var(--color-text);
+}
+.icloud-page-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.icloud-page-header {
   display: flex;
   align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-  transition: transform 0.2s;
-  &:hover,
-  &:active {
-    transform: scale(1.08);
-    background: var(--color-bg-container);
-    border-color: var(--color-primary);
-    color: var(--color-primary);
-  }
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 12px 16px 16px;
 }
-.fab-default {
-  color: var(--color-text-tertiary);
+.icloud-page-title-wrap {
+  min-width: 0;
 }
-.fab-processing {
-  color: var(--color-primary);
+.icloud-page-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
 }
-.fab-success {
-  color: var(--color-success);
-}
-.fab-warning {
-  color: var(--color-warning);
-}
-.fab-error {
-  color: var(--color-error);
-}
-.breathing {
-  animation: fab-breathe 2.2s ease-in-out infinite;
-}
-@keyframes fab-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(0.9);
-    opacity: 0.55;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .breathing {
-    animation: none;
-    opacity: 0.7;
-  }
-}
-
-.drawer-extra-tag {
+.icloud-page-account {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
   span {
     color: var(--color-primary);
   }
 }
+.state-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 0;
+}
+.state-loading {
+  gap: 12px;
+}
+.state-loading-tip {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
 .drawer-body {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1 1 0;
+  height: auto;
   min-height: 0;
   overflow: hidden;
   gap: 16px;
 }
 .cloud-toolbar {
   flex-shrink: 0;
+  padding: 8px 12px;
 }
 .toolbar-actions {
   display: flex;
@@ -1181,9 +1188,6 @@ onMounted(() => {
   position: relative;
   overflow: hidden;
   user-select: none;
-  &.is-marquee {
-    cursor: crosshair;
-  }
 }
 .cloud-vxe-table {
   flex: 1 1 0;
@@ -1199,26 +1203,9 @@ onMounted(() => {
   justify-content: center;
   background: var(--color-bg-mask);
 }
-.sync-marquee {
-  position: absolute;
-  z-index: 4;
-  box-sizing: border-box;
-  border: 1px solid var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
-  pointer-events: none;
-}
 .cell-flag {
   margin-right: 4px;
   font-size: 11px;
   color: var(--color-text-tertiary);
-}
-:deep(.vxe-body--row.is-cloud-selected) {
-  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-}
-:deep(.vxe-body--row) {
-  cursor: default;
-}
-.cloud-grid-wrap.select-mode :deep(.vxe-body--row) {
-  cursor: pointer;
 }
 </style>

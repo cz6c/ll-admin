@@ -1,11 +1,11 @@
 /**
  * 相册 VXE 表格全局注册
  * 职责：暗黑主题、行高 48、纵向虚拟滚动、意图态 checkbox 列；供文件列表与 iCloud 抽屉列表使用
- * 适用：registerGlobComp；页面用 vxe-table + vxe-column，不引入管理端 Grid 分页栈
+ * 适用：registerGlobComp；页面用 vxe-table + vxe-column，iCloud 列表用 vxe-grid 的 top 插槽，不引入管理端 Grid 分页栈
  */
 import type { App } from "vue";
 import { VxeTooltip } from "vxe-pc-ui";
-import { VxeColumn, VxeTable, VxeUI } from "vxe-table";
+import { VxeColumn, VxeGrid, VxeTable, VxeUI } from "vxe-table";
 
 VxeUI.setConfig({
   table: {
@@ -48,4 +48,6 @@ export function registerVxeTable(app: App) {
   app.use(VxeTooltip);
   app.use(VxeTable);
   app.use(VxeColumn);
+  // vxe-grid 仅用于 iCloud 列表的 top 插槽承载列表头部；表格方法由 grid 透传
+  app.use(VxeGrid);
 }

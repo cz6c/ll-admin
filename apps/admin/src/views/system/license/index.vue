@@ -3,8 +3,8 @@
  * 激活管理（云相册备份助手买断激活码）
  * 列表 / 筛选 / 分页；批量生成；解绑重置；吊销；修改备注
  */
-import { listLicense, resetLicense, revokeLicense } from "@/api/system/license";
-import { LicenseItemVo, LicenseStatus, ListLicenseDto } from "#/api/system/license";
+import { listLicense, resetLicense, revokeLicense, updateLicenseTier } from "@/api/system/license";
+import { LicenseItemVo, LicenseStatus, LicenseTier, ListLicenseDto } from "#/api/system/license";
 import { formatToDatetime } from "@llcz/common";
 import $feedback from "@/utils/feedback";
 import { hasPermission } from "@/directives/modules/permission";
@@ -21,6 +21,11 @@ defineOptions({
 });
 
 const route = useRoute();
+
+const tierOptions: { label: string; value: LicenseTier }[] = [
+  { label: "普通", value: "standard" },
+  { label: "开发者", value: "developer" }
+];
 
 const statusOptions: { label: string; value: LicenseStatus; color: string }[] = [
   { label: "未激活", value: "unused", color: "default" },
@@ -50,11 +55,20 @@ const searchList = reactive<SearchFormItem[]>([
     type: "input",
     prop: "remark",
     label: "备注"
+  },
+  {
+    type: "select",
+    prop: "tier",
+    label: "档位",
+    props: {
+      options: tierOptions.map(({ label, value }) => ({ label, value }))
+    }
   }
 ]);
 const apiQuery = reactive<ListLicenseDto>({
   code: undefined,
   licenseStatus: undefined,
+  tier: undefined,
   remark: undefined
 });
 
@@ -100,6 +114,7 @@ const gridOptions = reactive<VxeGridProps<LicenseItemVo>>({
   columns: [
     { field: "licenseId", title: "编号", width: 80 },
     { field: "code", title: "激活码", width: 200 },
+    { field: "tier", title: "档位", width: 100, slots: { default({ row }) { return <span>{row.tier === "developer" ? "开发者" : "普通"}</span>; } } },
     {
       field: "licenseStatus",
       title: "状态",
@@ -150,6 +165,17 @@ const { gridRef, gridEvents, initListSearch, resetListSearch } = useTable({
 });
 
 const rowButtons: BtnOptionsProps<LicenseItemVo>[] = [
+  {
+    btnText: "档位",
+    props: {
+      type: "primary"
+    },
+    icon: "ant-design:crown-outlined",
+    authCode: "edit",
+    handleClick: ({ row }) => {
+      handleToggleTier(row);
+    }
+  },
   {
     btnText: "备注",
     props: {
@@ -233,6 +259,19 @@ const remarkDialog = reactive<{ open: boolean; record: LicenseItemVo | null }>({
   open: false,
   record: null
 });
+async function handleToggleTier(row: LicenseItemVo) {
+  const next = row.tier === "developer" ? "standard" : "developer";
+  const label = next === "developer" ? "开发者" : "普通";
+  try {
+    await $feedback.confirm(`将激活码 "${row.code}" 设为${label}？`);
+    await updateLicenseTier({ licenseId: row.licenseId, tier: next });
+    initListSearch();
+    $feedback.message.success("已更新档位");
+  } catch {
+    /* 取消 */
+  }
+}
+
 function handleRemark(row: LicenseItemVo) {
   remarkDialog.record = row;
   remarkDialog.open = true;

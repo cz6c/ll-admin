@@ -3,23 +3,26 @@
   职责：扫描根目录；图库模式按日宫格+图库筛+年份轴；文件模式面包屑+当前目录列表；两模式可切换
   主流程：discover 全库 → 图库筛（仅图库模式）→ 宫格挂最新年或 cwd 列表；
   首启：未设根目录时可先选保存目录；备份入口在 iCloud 主页；本页可返回 iCloud
-  右键：在资源管理器中显示（改拍摄时间 / 批量删本地 / Qzone 入口已摘，代码保留）
+  开发者档位：工具栏「更多」提供修改拍摄时间 / 批量删除；右键仅保留在资源管理器中显示
 -->
 <script setup lang="ts">
 import $feedback from "@/utils/feedback";
 import { dateUtil } from "@llcz/common";
 import { open } from "@tauri-apps/plugin-dialog";
-import { getAlbumSettings, revealAlbumInExplorer, saveAlbumSettings } from "@/api/album";
+import { deleteAlbumLocal, getAlbumSettings, revealAlbumInExplorer, saveAlbumSettings, type AlbumPathRename } from "@/api/album";
+import { getLicenseState, isDeveloperLicense } from "@/api/license";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
 import AlbumThumbCard from "./components/AlbumThumbCard.vue";
 import AlbumFileBrowser from "./components/AlbumFileBrowser.vue";
 import AlbumListHeader from "./components/AlbumListHeader.vue";
+import CaptureAtRewriteModal from "./components/CaptureAtRewriteModal.vue";
 import AlbumYearAxis from "./components/AlbumYearAxis.vue";
 import {
   albumDirExists,
   buildAlbumBreadcrumb,
   buildAlbumDirIndex,
+  collectMediaUnderDir,
   listAlbumCwd,
   normalizeAlbumRelDir,
   type AlbumRelDir
@@ -45,6 +48,8 @@ const VIEW_MODE_STORAGE_KEY = "album.viewMode";
 
 /** CS 桌面端才支持 opener 打开本地目录 */
 const inTauri = isTauri();
+/** 开发者档位才显示本地批量入口；按激活码类型，不看 debug 构建 */
+const showDeveloperMore = ref(false);
 const { open: openCsSettings } = useCsSettingsModal();
 
 const groups = ref<MediaGroup[]>([]);
@@ -92,8 +97,7 @@ watch(
   },
   { flush: "sync" }
 );
-/** 改拍摄时间弹窗入口已摘；保留 false 供年份快捷键忽略逻辑不变 */
-/** 改拍摄时间弹窗入口已摘；保留 false 供年份快捷键忽略逻辑不变 */
+/** 改拍摄时间弹窗（开发者「更多」入口） */
 const captureRewriteOpen = ref(false);
 /**
  * 右侧已挂载的年份（升序存储；列表展示新→旧）
@@ -315,12 +319,17 @@ const { loading, error, scanProgressPercent, scanProgressLabel, thumbsGenerating
 const canvasEl = ref<HTMLElement | null>(null);
 
 const {
+  intent,
   selectMode,
+  selectedPaths,
   marqueeStyle,
   marqueeActive,
   isSelected,
   isFolderSelected,
+  enterIntent,
   exitIntent,
+  removePaths,
+  remapPaths,
   toggleGalleryPath,
   onGalleryPointerDown,
   onGalleryDragStart,
@@ -382,6 +391,86 @@ function toggleViewMode() {
 const viewModeToggleTitle = computed(() => (viewMode.value === "gallery" ? "切换到文件模式" : "切换到图库模式"));
 
 const viewModeToggleIcon = computed(() => (viewMode.value === "gallery" ? "ant-design:folder-outlined" : "ant-design:appstore-outlined"));
+/** 可开意图的媒体数：图库=当前图库筛结果；文件=cwd 含子树 */
+const intentCatalogCount = computed(() =>
+  viewMode.value === "gallery" ? catalogFiles.value.length : collectMediaUnderDir(dirIndex.value, cwdRel.value).length
+);
+
+const selectedFiles = computed(() => selectedPaths.value.map(p => pathIndex.value.get(p)).filter((f): f is MediaFile => !!f));
+const selectedCount = computed(() => selectedPaths.value.length);
+const activeIntentLabel = computed(() => {
+  if (intent.value === "captureAt") return `修改拍摄时间 (${selectedCount.value})`;
+  if (intent.value === "delete") return `批量删除 (${selectedCount.value})`;
+  return "";
+});
+const batchDeleting = ref(false);
+
+function onBatchMenuClick(key: "captureAt" | "delete") {
+  enterIntent(key);
+}
+
+function onActiveIntentClick() {
+  if (intent.value === "captureAt") {
+    if (selectedCount.value === 0) {
+      $feedback.message.warning("请先勾选要修改拍摄时间的照片");
+      return;
+    }
+    captureRewriteOpen.value = true;
+    return;
+  }
+  if (intent.value === "delete") void confirmBatchDeleteLocal();
+}
+
+function removeFilesFromGroups(removedPaths: Set<string>) {
+  groups.value = groups.value.map(g => ({
+    ...g,
+    files: g.files.filter(f => !removedPaths.has(f.path))
+  }));
+}
+
+function collectDeleteDiskPaths(files: MediaFile[]): string[] {
+  const paths: string[] = [];
+  for (const file of files) {
+    paths.push(file.path);
+    if (file.videoPath?.trim()) paths.push(file.videoPath);
+  }
+  return paths;
+}
+
+async function confirmBatchDeleteLocal() {
+  if (!isTauri()) return;
+  const files = selectedFiles.value;
+  if (files.length === 0) {
+    $feedback.message.warning("请先勾选要删除的照片");
+    return;
+  }
+  try {
+    await $feedback.confirm(`将从磁盘删除所选 ${files.length} 项。`, {
+      title: "批量删除本地文件？",
+      okText: "删除"
+    });
+  } catch {
+    return;
+  }
+  if (batchDeleting.value) return;
+  batchDeleting.value = true;
+  try {
+    const mediaPaths = files.map(f => f.path);
+    await deleteAlbumLocal(collectDeleteDiskPaths(files));
+    removeFilesFromGroups(new Set(mediaPaths));
+    removePaths(mediaPaths);
+    $feedback.message.success(`已删除 ${files.length} 项本地文件`);
+  } catch (e) {
+    $feedback.message.error(e instanceof Error ? e.message : String(e) || "删除失败");
+  } finally {
+    batchDeleting.value = false;
+  }
+}
+
+function onCaptureAtSaved(renames: AlbumPathRename[] = []) {
+  remapPaths(renames);
+}
+
 
 function onThumbToggle(file: MediaFile) {
   toggleGalleryPath(file.path);
@@ -473,6 +562,15 @@ function onAlbumKey(event: KeyboardEvent) {
 
 onMounted(async () => {
   window.addEventListener("keydown", onAlbumKey);
+  // 本页不在 keep-alive 中，每次进入都会重新挂载并读取授权档位；读不到时保持隐藏
+  // 不 await：启动校验未命中缓存时可能走网络，避免拖慢扫描监听注册
+  getLicenseState()
+    .then(state => {
+      showDeveloperMore.value = isDeveloperLicense(state);
+    })
+    .catch(() => {
+      showDeveloperMore.value = false;
+    });
   unbindScanListeners = await bindScanListeners();
 
   if (route.query.view === "gallery") {
@@ -545,11 +643,20 @@ onBeforeUnmount(() => {
           :thumbs-generating="thumbsGenerating"
           :scan-progress-label="scanProgressLabel"
           :scan-progress-percent="scanProgressPercent"
+          :show-developer-more="showDeveloperMore"
+          :intent="intent"
+          :active-intent-label="activeIntentLabel"
+          :intent-catalog-count="intentCatalogCount"
+          :batch-deleting="batchDeleting"
+          :in-tauri="inTauri"
           @navigate="navigateFileCwd"
           @go-icloud="goIcloudHome"
           @toggle-view="toggleViewMode"
           @open-duplicates="duplicateModalOpen = true"
           @refresh="scan(true)"
+          @batch-menu-click="onBatchMenuClick"
+          @active-intent-click="onActiveIntentClick"
+          @exit-intent="exitIntent"
         />
         <div v-if="viewMode === 'gallery'" class="album-body">
           <AlbumYearAxis v-if="yearAxis.length > 0" :years="yearAxis" :active-year-key="activeYearKey" @select="focusYear" />
@@ -569,7 +676,6 @@ onBeforeUnmount(() => {
                   :style="placementStyle(item)"
                   @open="openViewer"
                   @toggle="onThumbToggle"
-                  @reveal="onRevealInExplorer"
                 />
                 <div v-if="marqueeStyle" class="album-marquee" :style="marqueeStyle" />
               </div>
@@ -604,11 +710,20 @@ onBeforeUnmount(() => {
               :thumbs-generating="thumbsGenerating"
               :scan-progress-label="scanProgressLabel"
               :scan-progress-percent="scanProgressPercent"
+              :show-developer-more="showDeveloperMore"
+              :intent="intent"
+              :active-intent-label="activeIntentLabel"
+              :intent-catalog-count="intentCatalogCount"
+              :batch-deleting="batchDeleting"
+              :in-tauri="inTauri"
               @navigate="navigateFileCwd"
               @go-icloud="goIcloudHome"
               @toggle-view="toggleViewMode"
               @open-duplicates="duplicateModalOpen = true"
               @refresh="scan(true)"
+              @batch-menu-click="onBatchMenuClick"
+              @active-intent-click="onActiveIntentClick"
+              @exit-intent="exitIntent"
             />
           </template>
         </AlbumFileBrowser>
@@ -626,6 +741,8 @@ onBeforeUnmount(() => {
 
 
     <DuplicateCleanupModal v-model:open="duplicateModalOpen" @deleted="onDuplicatesDeleted" />
+
+    <CaptureAtRewriteModal v-model:open="captureRewriteOpen" :files="selectedFiles" @saved="onCaptureAtSaved" />
   </div>
 </template>
 

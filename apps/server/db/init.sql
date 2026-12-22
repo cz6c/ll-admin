@@ -5456,6 +5456,7 @@ CREATE TABLE
     `license_id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
     `code` varchar(64) NOT NULL COMMENT '激活码',
     `license_status` enum('unused', 'activated', 'revoked') NOT NULL DEFAULT 'unused' COMMENT '激活状态',
+    `tier` enum('standard', 'developer') NOT NULL DEFAULT 'standard' COMMENT '功能档位：standard / developer',
     `machine_id` varchar(128) DEFAULT NULL COMMENT '绑定机器码',
     `license_token` varchar(64) DEFAULT NULL COMMENT '下发给客户端的唯一码',
     `user_id` int DEFAULT NULL COMMENT '关联用户ID',

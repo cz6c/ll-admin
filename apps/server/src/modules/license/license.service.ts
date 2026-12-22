@@ -8,8 +8,8 @@ import { ResultData } from "@/common/utils/result";
 import { DelFlagEnum, UserTypeEnum } from "@/common/enum/dict";
 import { UserEntity } from "../system/user/entities/user.entity";
 import { ActivateLicenseDto, VerifyLicenseDto } from "./dto/activateLicense.dto";
-import { GenerateLicenseDto, ListLicenseDto, UpdateLicenseRemarkDto } from "./dto/adminLicense.dto";
-import { LicenseCodeEntity, LicenseCodeStatus } from "./entities/licenseCode.entity";
+import { GenerateLicenseDto, ListLicenseDto, UpdateLicenseRemarkDto, UpdateLicenseTierDto } from "./dto/adminLicense.dto";
+import { LicenseCodeEntity, LicenseCodeStatus, LicenseCodeTier } from "./entities/licenseCode.entity";
 
 /** 相册激活用户来源标识，写入 sys_user.source */
 const ALBUM_USER_SOURCE = "album";
@@ -48,7 +48,7 @@ export class LicenseService {
     if (row.licenseStatus === LicenseCodeStatus.Activated) {
       if (row.machineId === machineId && row.licenseToken) {
         const userId = await this.ensureAlbumUser(row, machineId, code);
-        return ResultData.ok({ licenseToken: row.licenseToken, userId }, "已激活");
+        return ResultData.ok({ licenseToken: row.licenseToken, userId, tier: row.tier || LicenseCodeTier.Standard }, "已激活");
       }
       return ResultData.fail(4003, "该激活码已在其他设备使用，请联系卖家解绑");
     }
@@ -61,7 +61,7 @@ export class LicenseService {
     const userId = await this.ensureAlbumUser(row, machineId, code);
     row.userId = userId;
     await this.licenseRep.save(row);
-    return ResultData.ok({ licenseToken, userId }, "激活成功");
+    return ResultData.ok({ licenseToken, userId, tier: row.tier || LicenseCodeTier.Standard }, "激活成功");
   }
 
   /**
@@ -85,7 +85,7 @@ export class LicenseService {
       return ResultData.fail(4005, "授权与本机不匹配，请重新激活");
     }
     const userId = await this.ensureAlbumUser(row, machineId, row.code);
-    return ResultData.ok({ userId }, "授权有效");
+    return ResultData.ok({ userId, tier: row.tier || LicenseCodeTier.Standard }, "授权有效");
   }
 
   /**
@@ -145,6 +145,7 @@ export class LicenseService {
         "entity.licenseId",
         "entity.code",
         "entity.licenseStatus",
+        "entity.tier",
         "entity.machineId",
         "entity.userId",
         "entity.activatedAt",
@@ -159,6 +160,9 @@ export class LicenseService {
     }
     if (query.remark?.trim()) {
       qb.andWhere("entity.remark LIKE :remark", { remark: `%${query.remark.trim()}%` });
+    }
+    if (query.tier) {
+      qb.andWhere("entity.tier = :tier", { tier: query.tier });
     }
     qb.orderBy("entity.licenseId", "DESC");
     if (query.pageSize && query.pageNum) {
@@ -214,6 +218,16 @@ export class LicenseService {
   }
 
   /** 修改备注（如闲鱼买家 ID）；空串清空 */
+  async adminUpdateTier(dto: UpdateLicenseTierDto) {
+    const row = await this.licenseRep.findOne({ where: { licenseId: dto.licenseId } });
+    if (!row) {
+      return ResultData.fail(404, "激活码不存在");
+    }
+    row.tier = dto.tier;
+    await this.licenseRep.save(row);
+    return ResultData.ok(null, "已更新档位");
+  }
+
   async adminUpdateRemark(dto: UpdateLicenseRemarkDto) {
     const row = await this.licenseRep.findOne({ where: { licenseId: dto.licenseId } });
     if (!row) {

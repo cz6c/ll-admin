@@ -821,8 +821,8 @@ pub fn discover_groups(
   if let Some(sync_dir) = crate::icloud_sync::resolve_sync_output_dir(app) {
     quarantine_nonsync_in_output_dir(&sync_dir, crate::icloud_sync::is_sync_asset_filename);
   }
-  if let Some(sync_dir) = crate::qzone_sync::resolve_sync_output_dir(app) {
-    quarantine_nonsync_in_output_dir(&sync_dir, crate::qzone_sync::is_sync_asset_filename);
+  if let Some(sync_dir) = crate::qzone_legacy::resolve_sync_output_dir(app) {
+    quarantine_nonsync_in_output_dir(&sync_dir, crate::qzone_legacy::is_sync_asset_filename);
   }
 
   let mut dir_map: HashMap<PathBuf, Vec<MediaFile>> = HashMap::new();
@@ -1044,7 +1044,7 @@ pub fn discover_groups(
   // 纠正图库键是 best-effort：失败只记日志，不能拖垮扫描主流程
   for (source, sync_dir) in [
     ("icloud", crate::icloud_sync::resolve_sync_output_dir(app)),
-    ("qzone", crate::qzone_sync::resolve_sync_output_dir(app)),
+    ("qzone", crate::qzone_legacy::resolve_sync_output_dir(app)),
   ] {
     let Some(sync_dir) = sync_dir else {
       continue;

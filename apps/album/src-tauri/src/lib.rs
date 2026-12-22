@@ -7,7 +7,7 @@ mod api_base;
 mod app_settings;
 mod icloud_sync;
 mod license;
-mod qzone_sync;
+mod qzone_legacy;
 mod sync_common;
 mod sync_float;
 
@@ -48,14 +48,10 @@ pub fn run() {
       Some(vec!["--autostart"]),
     ))
     // QQ 空间 / iCloud 缩略图：WebView 原生加载，不经 IPC base64
-    .register_asynchronous_uri_scheme_protocol("qzoneimg", |ctx, request, responder| {
-      qzone_sync::media_protocol::handle_request(ctx, request, responder);
-    })
     .register_asynchronous_uri_scheme_protocol("icloudimg", |ctx, request, responder| {
       icloud_sync::media_protocol::handle_request(ctx, request, responder);
     })
     .manage(icloud_sync::SidecarClientHandle::new())
-    .manage(qzone_sync::QzoneSyncState::new())
     .manage(Mutex::new(album::AlbumState::new()))
     .invoke_handler(tauri::generate_handler![
       app_settings::app_settings_get,
@@ -102,23 +98,6 @@ pub fn run() {
       icloud_sync::cloud_assets::icloud_sync_load_assets,
       icloud_sync::cloud_assets::icloud_sync_get_cloud_state_summary,
       icloud_sync::cloud_delete::icloud_sync_delete_assets,
-      qzone_sync::qzone_sync_auth_state,
-      qzone_sync::qzone_sync_qr_start,
-      qzone_sync::qzone_sync_qr_poll,
-      qzone_sync::qzone_sync_logout,
-      qzone_sync::qzone_sync_start_job,
-      qzone_sync::qzone_sync_pause_job,
-      qzone_sync::qzone_sync_resume_job,
-      qzone_sync::qzone_sync_cancel_job,
-      qzone_sync::qzone_sync_job_status,
-      qzone_sync::qzone_sync_list_albums,
-      qzone_sync::qzone_sync_list_photos,
-      qzone_sync::qzone_sync_album_cloud_states,
-      qzone_sync::qzone_sync_delete_photos,
-      qzone_sync::qzone_sync_upload_photos,
-      qzone_sync::qzone_sync_fetch_media,
-      qzone_sync::qzone_sync_prepare_preview,
-      qzone_sync::qzone_sync_pending_count,
       sync_float::sync_float_hide,
       sync_float::sync_float_focus_main,
       sync_float::sync_float_save_position,

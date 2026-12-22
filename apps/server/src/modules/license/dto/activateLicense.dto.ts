@@ -28,6 +28,9 @@ export class ActivateLicenseResultDto {
 
   @ApiProperty({ description: "激活时创建或复用的用户 ID" })
   userId: number;
+
+  @ApiProperty({ description: "功能档位 standard / developer", example: "standard" })
+  tier: string;
 }
 
 /**
@@ -54,4 +57,7 @@ export class VerifyLicenseDto {
 export class VerifyLicenseResultDto {
   @ApiProperty({ description: "关联用户 ID" })
   userId: number;
+
+  @ApiProperty({ description: "功能档位 standard / developer", example: "standard" })
+  tier: string;
 }

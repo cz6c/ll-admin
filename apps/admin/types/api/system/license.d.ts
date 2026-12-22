@@ -3,9 +3,12 @@ import type { ListParams, ListResponse } from "#/api/index.d";
 /** 激活码状态 */
 export type LicenseStatus = "unused" | "activated" | "revoked";
 
+export type LicenseTier = "standard" | "developer";
+
 export type ListLicenseDto = ListParams & {
   code?: string;
   licenseStatus?: LicenseStatus;
+  tier?: LicenseTier;
   remark?: string;
 };
 
@@ -14,6 +17,7 @@ export type LicenseItemVo = {
   licenseId: number;
   code: string;
   licenseStatus: LicenseStatus;
+  tier: LicenseTier;
   machineId: string | null;
   /** 激活时关联的用户 ID；未激活为空 */
   userId: number | null;

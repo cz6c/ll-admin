@@ -45,3 +45,12 @@ export function updateLicenseRemark(data: { licenseId: number; remark?: string |
     data
   });
 }
+
+// 修改激活码功能档位
+export function updateLicenseTier(data: { licenseId: number; tier: "standard" | "developer" }) {
+  return $http.request({
+    url: "/license/admin/tier",
+    method: "post",
+    data
+  });
+}

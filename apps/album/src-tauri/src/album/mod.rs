@@ -471,7 +471,7 @@ pub async fn album_set_capture_at(
 /// best-effort：按旧绝对路径改写 iCloud / QQ 空间 sync `assets.dest_path`
 fn remap_sync_dest_paths(app: &AppHandle, renames: &[(String, String)]) {
   crate::icloud_sync::remap_dest_paths(app, renames);
-  crate::qzone_sync::remap_dest_paths(app, renames);
+  crate::qzone_legacy::remap_dest_paths(app, renames);
 }
 
 /// 扫描相册根全量媒体重复组（组内落库优先正本；不含删盘）

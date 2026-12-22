@@ -40,6 +40,8 @@ pub struct LicenseState {
   pub has_token: bool,
   /// 不能进入业务页时的说明；可进入时为空
   pub block_reason: String,
+  /// 功能档位：standard / developer；未激活或撤销时为 standard
+  pub tier: String,
 }
 
 /// 落盘的校验元数据
@@ -49,6 +51,20 @@ struct LicenseMeta {
   user_id: Option<i64>,
   /// 上次服务端校验成功的 Unix 秒；从未成功则为空
   last_verified_at: Option<i64>,
+  /// 上次成功校验/激活拿到的档位；缺省 standard
+  #[serde(default = "default_tier")]
+  tier: String,
+}
+
+fn default_tier() -> String {
+  "standard".into()
+}
+
+fn normalize_tier(raw: Option<&str>) -> String {
+  match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+    Some("developer") => "developer".into(),
+    _ => "standard".into(),
+  }
 }
 
 fn token_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -250,10 +266,12 @@ struct LicenseApiData {
   /// 下发码；激活成功时非空
   license_token: Option<String>,
   user_id: Option<i64>,
+  /// 功能档位；旧服务端可能缺省
+  tier: Option<String>,
 }
 
 enum VerifyOutcome {
-  Ok { user_id: Option<i64> },
+  Ok { user_id: Option<i64>, tier: String },
   Rejected { message: String },
   Unreachable,
 }
@@ -282,8 +300,10 @@ fn verify_remote(token: &str, machine_id: &str) -> VerifyOutcome {
     Err(_) => return VerifyOutcome::Unreachable,
   };
   if body.code == 200 {
+    let data = body.data;
     return VerifyOutcome::Ok {
-      user_id: body.data.and_then(|d| d.user_id),
+      user_id: data.as_ref().and_then(|d| d.user_id),
+      tier: normalize_tier(data.as_ref().and_then(|d| d.tier.as_deref())),
     };
   }
   // 仅服务端明确判定授权无效时清本地凭证；500/未进白名单等走离线宽限
@@ -299,8 +319,8 @@ fn verify_remote(token: &str, machine_id: &str) -> VerifyOutcome {
 
 fn offline_state(machine_id: String, token: &str, meta: &LicenseMeta) -> LicenseState {
   let tail = token_tail_of(token);
+  let tier = normalize_tier(Some(meta.tier.as_str()));
   match meta.last_verified_at {
-    // 升级后首次：尚无成功校验记录，断网先放行，下次联网再校验
     None => LicenseState {
       activated: true,
       machine_id,
@@ -308,6 +328,7 @@ fn offline_state(machine_id: String, token: &str, meta: &LicenseMeta) -> License
       user_id: meta.user_id,
       has_token: true,
       block_reason: String::new(),
+      tier,
     },
     Some(at) if now_unix().saturating_sub(at) <= OFFLINE_GRACE_SECS => LicenseState {
       activated: true,
@@ -316,6 +337,7 @@ fn offline_state(machine_id: String, token: &str, meta: &LicenseMeta) -> License
       user_id: meta.user_id,
       has_token: true,
       block_reason: String::new(),
+      tier,
     },
     Some(_) => LicenseState {
       activated: false,
@@ -324,6 +346,7 @@ fn offline_state(machine_id: String, token: &str, meta: &LicenseMeta) -> License
       user_id: meta.user_id,
       has_token: true,
       block_reason: "授权校验已超过 14 天，请联网后重试".into(),
+      tier,
     },
   }
 }
@@ -344,13 +367,15 @@ fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
       user_id: None,
       has_token: false,
       block_reason: String::new(),
+    tier: "standard".into(),
     }));
   };
 
   let mut meta = read_meta(app);
   match verify_remote(&token, &machine_id) {
-    VerifyOutcome::Ok { user_id } => {
+    VerifyOutcome::Ok { user_id, tier } => {
       meta.user_id = user_id.or(meta.user_id);
+      meta.tier = tier;
       meta.last_verified_at = Some(now_unix());
       write_meta(app, &meta)?;
       Ok(remember_verify_cache(LicenseState {
@@ -360,6 +385,7 @@ fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
         user_id: meta.user_id,
         has_token: true,
         block_reason: String::new(),
+      tier: meta.tier.clone(),
       }))
     }
     VerifyOutcome::Rejected { message } => {
@@ -373,6 +399,7 @@ fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
         user_id: None,
         has_token: false,
         block_reason: message,
+      tier: "standard".into(),
       }))
     }
     // 断网结果不进进程缓存，联网后下一次读状态即可重新校验
@@ -420,6 +447,7 @@ fn activate_and_store(app: &AppHandle, code: &str) -> Result<String, String> {
     &LicenseMeta {
       user_id: data.user_id,
       last_verified_at: Some(now_unix()),
+      tier: normalize_tier(data.tier.as_deref()),
     },
   )?;
   invalidate_verify_cache();

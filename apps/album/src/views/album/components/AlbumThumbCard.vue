@@ -1,6 +1,6 @@
 <!--
   相册宫格缩略图卡片
-  职责：单格缩略图壳、同步来源角标、视频时长角标、右键菜单；勾选=压暗图+主色环（未选无态，不占 LIVE/同步角）
+  职责：单格缩略图壳、同步来源角标、视频时长角标；勾选=压暗图+主色环（未选无态，不占 LIVE/同步角）
   适用：album/index.vue 虚拟滚动宫格
 -->
 <script setup lang="ts">
@@ -28,7 +28,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   open: [file: MediaFile];
   toggle: [file: MediaFile];
-  reveal: [file: MediaFile];
 }>();
 
 defineOptions({ name: "AlbumThumbCard", inheritAttrs: false });
@@ -63,28 +62,17 @@ function onClick() {
   }
   emit("open", props.file);
 }
-
-function onReveal() {
-  emit("reveal", props.file);
-}
 </script>
 
 <template>
   <div class="thumb-card-host" v-bind="$attrs">
-    <a-dropdown :trigger="['contextmenu']">
-      <div class="thumb-card" :class="{ 'is-selected': selected }" @click="onClick">
-        <AlbumThumbMedia :file="file" />
-        <span v-if="showSyncBadge" class="cell-sync" :title="syncBadgeTitle" aria-label="同步入库">
-          <CcIconifyIcon icon="ant-design:cloud-sync-outlined" width="12px" height="12px" />
-        </span>
-        <span v-if="durationText" class="cell-duration">{{ durationText }}</span>
-      </div>
-      <template #overlay>
-        <a-menu>
-          <a-menu-item key="reveal-explorer" @click="onReveal">在文件资源管理器中显示</a-menu-item>
-        </a-menu>
-      </template>
-    </a-dropdown>
+    <div class="thumb-card" :class="{ 'is-selected': selected }" @click="onClick">
+      <AlbumThumbMedia :file="file" />
+      <span v-if="showSyncBadge" class="cell-sync" :title="syncBadgeTitle" aria-label="同步入库">
+        <CcIconifyIcon icon="ant-design:cloud-sync-outlined" width="12px" height="12px" />
+      </span>
+      <span v-if="durationText" class="cell-duration">{{ durationText }}</span>
+    </div>
   </div>
 </template>
 
@@ -92,8 +80,6 @@ function onReveal() {
 .thumb-card-host {
   position: absolute;
 
-  /* Dropdown 触发器须撑满定位框，否则选中环落在塌缩高度上 */
-  :deep(.ant-dropdown-trigger),
   > .thumb-card {
     display: block;
     width: 100%;

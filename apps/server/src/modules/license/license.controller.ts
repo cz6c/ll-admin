@@ -7,7 +7,7 @@ import { Body, Controller, Get, Post, Query } from "@nestjs/common";
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { ApiResult } from "@/common/decorator";
 import { ActivateLicenseDto, ActivateLicenseResultDto, VerifyLicenseDto, VerifyLicenseResultDto } from "./dto/activateLicense.dto";
-import { GenerateLicenseDto, LicenseIdDto, LicenseItemDto, ListLicenseDto, UpdateLicenseRemarkDto } from "./dto/adminLicense.dto";
+import { GenerateLicenseDto, LicenseIdDto, LicenseItemDto, ListLicenseDto, UpdateLicenseRemarkDto, UpdateLicenseTierDto } from "./dto/adminLicense.dto";
 import { LicenseService } from "./license.service";
 
 @ApiTags("license")
@@ -61,6 +61,14 @@ export class LicenseController {
   @Post("admin/revoke")
   adminRevoke(@Body() dto: LicenseIdDto) {
     return this.licenseService.adminRevoke(dto.licenseId);
+  }
+
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "激活管理-修改功能档位" })
+  @ApiBody({ type: UpdateLicenseTierDto })
+  @Post("admin/tier")
+  adminUpdateTier(@Body() dto: UpdateLicenseTierDto) {
+    return this.licenseService.adminUpdateTier(dto);
   }
 
   @ApiBearerAuth()

@@ -1,6 +1,14 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from "typeorm";
 
 /** 买断激活码状态 */
+/** 激活码功能档位：普通 / 开发者 */
+export enum LicenseCodeTier {
+  /** 普通买断用户 */
+  Standard = "standard",
+  /** 开发者：可使用隐藏批量入口 */
+  Developer = "developer"
+}
+
 export enum LicenseCodeStatus {
   /** 未激活：可被任意机器首次绑定 */
   Unused = "unused",
@@ -33,6 +41,15 @@ export class LicenseCodeEntity {
     comment: "激活状态"
   })
   public licenseStatus: LicenseCodeStatus;
+
+  @Column({
+    type: "enum",
+    enum: LicenseCodeTier,
+    name: "tier",
+    default: LicenseCodeTier.Standard,
+    comment: "功能档位：standard / developer"
+  })
+  public tier: LicenseCodeTier;
 
   @Column({
     type: "varchar",

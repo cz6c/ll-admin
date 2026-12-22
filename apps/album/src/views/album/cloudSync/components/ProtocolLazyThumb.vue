@@ -1,42 +1,29 @@
 <!--
-  协议缩略图懒挂载（icloudimg / qzoneimg）
-  职责：滚动容器 IO 门控后再解析协议 src；视觉层委托 ThumbVisual
-  适用：icloudSync / qzoneSync 抽屉宫格缩略图（非本地相册灯箱）
-  @note 协议默认 rootMargin / CcImage.lazy 不同：iCloud 半屏预取且 IO 后不再叠 lazy，避免双重延迟
+  协议缩略图懒挂载（icloudimg）
+  职责：进入可视区后再拼协议 URL，避免离屏格子抢占 IO
+  适用：icloudSync 宫格缩略图（非本地相册灯箱）
 -->
 <script setup lang="ts">
+import { nextTick, onBeforeUnmount, onMounted, watch } from "vue";
 import { icloudProxiedThumbSrc } from "@/api/icloudSync";
-import { qzoneProxiedSrc } from "@/api/qzoneSync";
 import ThumbVisual from "../../components/ThumbVisual.vue";
 
 defineOptions({ name: "ProtocolLazyThumb" });
 
 const props = withDefaults(
   defineProps<{
-    /** 协议：icloudimg（assetId）或 qzoneimg（remoteUrl） */
-    protocol: "icloudimg" | "qzoneimg";
-    /** iCloud：云端 assetId */
+    /** 协议：目前仅 icloudimg（assetId） */
+    protocol?: "icloudimg";
     assetId?: string;
-    /** iCloud：已同步本地路径兜底（暂未用于 src，保留 props 对齐） */
-    localPath?: string | null;
-    /** QQ：远端图 URL */
-    remoteUrl?: string;
-    /** QQ：thumb / preview 档 */
-    qzoneKind?: "thumb" | "preview";
-    /** 滚动容器；不传则用视口 */
-    scrollRoot?: HTMLElement | null;
-    /** 媒体类型；决定占位图标与视频遮罩 */
+    localPath?: string;
+    /** 媒体类型提示 */
     kind?: "image" | "video" | "livephoto";
-    /** 扩展名（不含 .）；占位时显示 */
     ext?: string;
+    scrollRoot?: HTMLElement | null;
   }>(),
   {
-    assetId: "",
-    localPath: null,
-    remoteUrl: "",
-    qzoneKind: "thumb",
-    kind: "image",
-    ext: ""
+    protocol: "icloudimg",
+    kind: "image"
   }
 );
 
@@ -44,24 +31,20 @@ const rootRef = ref<HTMLElement | null>(null);
 const show = ref(false);
 let observer: IntersectionObserver | null = null;
 
-/** iCloud 预取半屏即可；过大一次打满 sidecar 单飞队列。QQ 保持更宽预取 */
-const rootMargin = computed(() => (props.protocol === "icloudimg" ? "40px 0px" : "120px 0px"));
-/** iCloud 已用 IO 门控，不再叠 CcImage lazy；QQ 仍走 lazy */
-const imageLazy = computed(() => props.protocol !== "icloudimg");
+/** iCloud 预取半屏即可；过大一次打满 sidecar 单飞队列 */
+const rootMargin = computed(() => "40px 0px");
+/** iCloud 已用 IO 门控，不再叠 CcImage lazy */
+const imageLazy = computed(() => false);
 
-const identityKey = computed(() => (props.protocol === "icloudimg" ? props.assetId : props.remoteUrl));
+const identityKey = computed(() => props.assetId);
 
 /**
  * 可视区后再解析协议 URL；未进入视口返回 undefined 以显示占位
  */
 const resolvedSrc = computed(() => {
   if (!show.value) return undefined;
-  if (props.protocol === "icloudimg") {
-    if (!props.assetId) return undefined;
-    return icloudProxiedThumbSrc(props.assetId);
-  }
-  if (!props.remoteUrl) return undefined;
-  return qzoneProxiedSrc(props.remoteUrl, props.qzoneKind);
+  if (!props.assetId) return undefined;
+  return icloudProxiedThumbSrc(props.assetId);
 });
 
 function setup() {
@@ -92,7 +75,7 @@ function setup() {
 
 onMounted(() => nextTick(setup));
 watch(
-  () => [props.protocol, props.assetId, props.localPath, props.remoteUrl, props.scrollRoot] as const,
+  () => [props.protocol, props.assetId, props.localPath, props.scrollRoot] as const,
   () => nextTick(setup)
 );
 onBeforeUnmount(() => {

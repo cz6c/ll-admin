@@ -1,6 +1,6 @@
 <!--
   本地相册全屏预览灯箱
-  职责：图/视频/实况预览；Esc/方向键；缩放顶栏（静态图/Live）+ 信息/擦除/修复；底栏胶片条（含左右切）
+  职责：图/视频/实况预览；Esc/方向键；缩放顶栏（静态图/Live）+ 擦除/修复/在资源管理器中显示/信息；底栏胶片条（含左右切）
   适用：album/index.vue（同步抽屉不提供灯箱）
   @note Teleport body；CS 下 top/高度扣 --cs-shell-bar-height，z-index 低于 ToolsBar(2000)；信息 Tooltip 介于灯箱与顶栏之间
   @note 静态图与实况静帧：套索擦除（MI-GAN）与高清修复（超分）互斥；另存 `{stem}_copy_*.jpg` 不改原图/不动 MOV
@@ -11,7 +11,7 @@ import MediaEraseToolbar from "./MediaEraseToolbar.vue";
 import MediaPreviewZoom from "./MediaPreviewZoom.vue";
 import MediaViewerFilmstrip from "./MediaViewerFilmstrip.vue";
 import { useAlbumPlaybackSrc } from "@/composables/useAlbumPlayback";
-import { nudgeAlbumPlayback, saveAlbumCopy } from "@/api/album";
+import { nudgeAlbumPlayback, revealAlbumInExplorer, saveAlbumCopy } from "@/api/album";
 import $feedback from "@/utils/feedback";
 import { getInpaintEngine } from "../erase/inpaintEngine";
 import { mapEraseErrorMessage } from "../erase/eraseErrors";
@@ -129,6 +129,20 @@ const flatFiles = computed<FlatFile[]>(() => {
 });
 
 const current = computed<FlatFile | null>(() => flatFiles.value[currentIndex.value] ?? null);
+
+/** 在资源管理器中显示：仅桌面端且当前文件有本地路径时提供 */
+const canRevealInExplorer = computed(() => inTauri && Boolean(current.value?.file.path?.trim()));
+
+/** 在系统资源管理器中定位并选中灯箱当前文件 */
+async function revealCurrentInExplorer() {
+  const path = current.value?.file.path?.trim();
+  if (!path) return;
+  try {
+    await revealAlbumInExplorer(path);
+  } catch (e) {
+    $feedback.message.error(e instanceof Error ? e.message : String(e) || "在资源管理器中显示失败");
+  }
+}
 
 /** 邻项提前转码；当前张仍走打开兜底，全库预热才是主路径 */
 function nudgeNeighbors() {
@@ -794,6 +808,17 @@ onMounted(() => {
             >
               <template #icon>
                 <CcIconifyIcon icon="ant-design:expand-outlined" width="20" height="20" />
+              </template>
+            </a-button>
+            <a-button
+              v-if="canRevealInExplorer"
+              type="text"
+              title="在文件资源管理器中显示"
+              aria-label="在文件资源管理器中显示"
+              @click="revealCurrentInExplorer"
+            >
+              <template #icon>
+                <CcIconifyIcon icon="ant-design:folder-open-outlined" width="20" height="20" />
               </template>
             </a-button>
             <!-- Tooltip 默认约 1030，低于灯箱 1500；抬到 1900 仍低于 ToolsBar(2000)。勿挂 overlay 内（overflow:hidden 会裁切） -->

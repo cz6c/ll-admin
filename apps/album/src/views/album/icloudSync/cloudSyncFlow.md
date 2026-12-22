@@ -8,7 +8,7 @@
 > **前置：** Apple ID 已登录（[loginFlow](./loginFlow.md)）  
 > **不涉及：** `src-tauri/src/album/*`（相册纯本地）；**不做**双向冲突 / 上传 / 本地改动比对。
 
-姊妹：[登录](./loginFlow.md) · [本地扫描](../loadingFlow.md) · [QQ 空间](../qzoneSync/qzoneSyncFlow.md) · [表目录](../schemaCatalog.md)
+姊妹：[登录](./loginFlow.md) · [本地扫描](../loadingFlow.md) · [表目录](../schemaCatalog.md)
 
 > **运行真相：** 硬规则 / 不变量以本文 + 代码为准。
 

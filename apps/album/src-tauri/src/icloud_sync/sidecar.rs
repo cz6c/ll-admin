@@ -14,8 +14,10 @@ use serde_json::Value;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Manager};
 
-/// 与 `tauri.conf.json > bundle.resources` 中路径一致；须用 `resolve(..., Resource)` 解析
-const SIDECAR_BUNDLE_PATH: &str = "resources/icloud-sync-agent.exe";
+/// 与 `tauri.conf.json > bundle.resources` 中 onedir 入口一致；须用 `resolve(..., Resource)` 解析
+const SIDECAR_BUNDLE_PATH: &str = "resources/icloud-sync-agent/icloud-sync-agent.exe";
+/// 旧版 onefile 单文件路径；本地尚未重跑 sidecar-build 时仍可启动
+const SIDECAR_LEGACY_BUNDLE_PATH: &str = "resources/icloud-sync-agent.exe";
 
 use super::settings::icloud_sync_dir;
 use super::types::error_codes;
@@ -269,10 +271,16 @@ fn resolve_agent_launch(app: &AppHandle) -> Result<AgentLaunch, SidecarError> {
 
   let mut checked: Vec<PathBuf> = Vec::new();
 
-  // 发布包：$RESOURCE/resources/icloud-sync-agent.exe（与 bundle.resources 路径一致）
+  // 发布包：$RESOURCE/resources/icloud-sync-agent/icloud-sync-agent.exe（onedir）
   if let Ok(resolved) = app
     .path()
     .resolve(SIDECAR_BUNDLE_PATH, BaseDirectory::Resource)
+  {
+    checked.push(resolved);
+  }
+  if let Ok(resolved) = app
+    .path()
+    .resolve(SIDECAR_LEGACY_BUNDLE_PATH, BaseDirectory::Resource)
   {
     checked.push(resolved);
   }
@@ -280,11 +288,13 @@ fn resolve_agent_launch(app: &AppHandle) -> Result<AgentLaunch, SidecarError> {
   // tauri dev：resource_dir 常指向 target/debug，产物在 src-tauri/resources/
   #[cfg(debug_assertions)]
   {
+    let manifest_resources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
     checked.push(
-      PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("resources")
+      manifest_resources
+        .join("icloud-sync-agent")
         .join("icloud-sync-agent.exe"),
     );
+    checked.push(manifest_resources.join("icloud-sync-agent.exe"));
   }
 
   for exe in &checked {
@@ -372,7 +382,11 @@ fn split_command_tokens(command_line: &str) -> Vec<String> {
 fn spawn_sidecar(launch: AgentLaunch) -> Result<RunningSidecar, SidecarError> {
   let mut command = match launch {
     AgentLaunch::Bundled { program } => {
-      let mut cmd = Command::new(program);
+      let mut cmd = Command::new(&program);
+      // onedir 的依赖在 exe 旁的 _internal；工作目录必须落在该文件夹
+      if let Some(dir) = program.parent() {
+        cmd.current_dir(dir);
+      }
       cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
       cmd
     }

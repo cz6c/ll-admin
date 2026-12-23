@@ -254,7 +254,7 @@ export const ICLOUD_SYNC_ERROR_CODES = {
 } as const;
 
 const ERROR_USER_MESSAGES: Record<string, string> = {
-  [ICLOUD_SYNC_ERROR_CODES.SIDECAR_MISSING]: "请重装或更新应用",
+  [ICLOUD_SYNC_ERROR_CODES.SIDECAR_MISSING]: "请重装或更新应用。若杀毒软件拦截了 iCloud 下载组件，请先到隔离区恢复后再打开",
   [ICLOUD_SYNC_ERROR_CODES.SIDECAR_VERSION_MISMATCH]: "请重装或更新应用",
   [ICLOUD_SYNC_ERROR_CODES.AUTH_FAILED]: "登录失败，请检查 Apple ID 与密码",
   // network_error 细文案见 networkErrorMessage（中国大陆节点）
@@ -265,7 +265,7 @@ const ERROR_USER_MESSAGES: Record<string, string> = {
   [ICLOUD_SYNC_ERROR_CODES.RATE_LIMITED]: "请求过于频繁，请稍后再试；请勿在本工具内重复尝试登录",
   [ICLOUD_SYNC_ERROR_CODES.CATALOG_SORT_MISSING]: "目录缺少排序字段，无法创建下载任务；请稍后重试或更换视图",
   [ICLOUD_SYNC_ERROR_CODES.LIVE_BIND_MISSING]: "Live Photo 缺少强绑定字段，无法创建下载任务",
-  [ICLOUD_SYNC_ERROR_CODES.SIDECAR_CRASHED]: "下载引擎异常退出，请重新登录后继续",
+  [ICLOUD_SYNC_ERROR_CODES.SIDECAR_CRASHED]: "下载引擎异常退出，请重新登录后继续。若杀毒软件拦截了 iCloud 下载组件，请先到隔离区恢复后再打开",
   [ICLOUD_SYNC_ERROR_CODES.ACCOUNT_MISMATCH]: "当前 Apple ID 与任务创建账号不一致，请开始新下载",
   [ICLOUD_SYNC_ERROR_CODES.ALREADY_LOGGED_IN]: "已处于登录状态，请先退出后再登录",
   [ICLOUD_SYNC_ERROR_CODES.DOMAIN_MISMATCH]: "本产品仅支持中国大陆 Apple ID（icloud.com.cn），国际区账号无法登录",
@@ -312,6 +312,7 @@ export interface FormatIcloudSyncErrorOptions {
 /**
  * 将 invoke 错误或 `code: message` 字符串转为用户可读文案
  * @note sidecar_missing 等不引导安装 Python
+ * @note sidecar 缺失或崩溃时提示杀软隔离，避免用户当成应用损坏
  * @note 含 pending challenge / 验证码细节时，避免误用「检查 Apple ID 与密码」
  */
 export function formatIcloudSyncError(err: unknown, options?: FormatIcloudSyncErrorOptions): string {

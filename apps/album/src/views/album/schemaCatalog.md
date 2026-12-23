@@ -48,7 +48,7 @@ SQLite 无标准表/列 COMMENT；用本文当描述 SSOT。
 | `origin_asset_id` | 云侧 `asset_id`（去重/正本等）；与 `state.assets.asset_id` 对应 |
 | `origin_album` | **子范围标签**（不参与图库切换键）：iCloud 下载时由 `assets.catalog_scope` 写入，见下表。本地扫描 / 非 iCloud 源多为 NULL |
 | `added_at` / `latitude` / `longitude` | 下载时从云侧 catalog 带入（仅补空） |
-| `width` / `height` | 栅格=文件头或解码；HEIC=预览 JPEG；单独视频=ffprobe（时长回填或打开兜底） |
+| `width` / `height` | 栅格=文件头或解码；HEIC=预览 JPEG；单独视频=ffmpeg 探测（时长回填或打开兜底） |
 | `content_hash` / `hash_algo` | 重复清理用 BLAKE3 |
 | `fail_count` | 缩略图或播放预热连续失败；≥2 跳过 |
 | `scanned_at` | 最近索引时间 |

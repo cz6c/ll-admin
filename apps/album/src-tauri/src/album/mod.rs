@@ -311,18 +311,18 @@ fn persist_playback_path(album_data_dir: &std::path::Path, source_path: &str, ca
   }
 }
 
-/// 打开视频时一次 ffprobe 取 codec+分辨率+时长；分辨率与时长落库（仅 path 行存在时生效）
+/// 打开视频时一次 ffmpeg 探测取 codec+分辨率+时长；分辨率与时长落库（仅 path 行存在时生效）
 /// @note 时长只在读到时写入；Live 的 mov 不是 media 行主键，UPDATE 自然无命中
 fn probe_and_persist_video_stream(
   album_data_dir: &std::path::Path,
   source_path: &str,
-  ffprobe: Option<&std::path::Path>,
+  probe: Option<&std::path::Path>,
 ) -> (Option<u32>, Option<u32>, Option<String>) {
-  let Some(ffprobe) = ffprobe else {
+  let Some(probe) = probe else {
     return (None, None, None);
   };
   let Some(info) =
-    ffmpeg::probe_video_stream_info(ffprobe, std::path::Path::new(source_path))
+    ffmpeg::probe_video_stream_info(probe, std::path::Path::new(source_path))
   else {
     return (None, None, None);
   };
@@ -494,7 +494,7 @@ pub async fn album_resolve_duplicate_thumb(
 }
 
 /// 返回 WebView 可直接 `<video>` 播放的路径：H.264 等原生格式原样返回；HEVC 转 H.264 MP4 缓存
-/// 同时 ffprobe 编码分辨率并写入 media.db（单独视频信息面板用）
+/// 同时 ffmpeg 探测编码分辨率并写入 media.db（单独视频信息面板用）
 #[tauri::command]
 pub async fn album_ensure_playback(
   app: AppHandle,
@@ -554,7 +554,7 @@ fn prepare_playback(
       let saved_path = PathBuf::from(&saved);
       let saved_ok = saved_path.is_file()
         && std::fs::metadata(&saved_path).map(|m| m.len() > 0).unwrap_or(false);
-      // 源路径入库表示已确认可直接播放；代理路径则命中磁盘缓存。都不再 ffprobe
+      // 源路径入库表示已确认可直接播放；代理路径则命中磁盘缓存。都不再探测
       if saved_ok && (saved == path || saved_path == cache_file) {
         return Ok(types::AlbumPlaybackResult {
           path: saved,
@@ -565,17 +565,17 @@ fn prepare_playback(
     }
   }
 
-  let ffprobe_bin = ffmpeg::resolve_ffprobe_binary(&app);
+  let probe_bin = ffmpeg::resolve_ffmpeg_binary(&app);
   log::info!("album: 播放缓存未命中，准备兜底 ({path})");
   let (width, height, codec) =
-    probe_and_persist_video_stream(&album_data_dir, &path, ffprobe_bin.as_deref());
+    probe_and_persist_video_stream(&album_data_dir, &path, probe_bin.as_deref());
 
   if cache_file.is_file()
     && std::fs::metadata(&cache_file)
       .map(|m| m.len() > 0)
       .unwrap_or(false)
   {
-    let cache_ok = ffprobe_bin
+    let cache_ok = probe_bin
       .as_ref()
       .map(|p| ffmpeg::is_web_playable_h264(p, &cache_file))
       .unwrap_or(true);
@@ -638,8 +638,8 @@ fn prepare_playback(
     }
     return Err(format!("HEVC 转码失败: {path_for_err}"));
   }
-  if let Some(ref ffprobe) = ffprobe_bin {
-    if !ffmpeg::is_web_playable_h264(ffprobe, &cache_file) {
+  if let Some(ref probe) = probe_bin {
+    if !ffmpeg::is_web_playable_h264(probe, &cache_file) {
       let _ = std::fs::remove_file(&cache_file);
       return Err(format!("转码结果无法播放: {path_for_err}"));
     }

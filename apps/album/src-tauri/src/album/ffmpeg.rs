@@ -1,5 +1,5 @@
 //! 相册 FFmpeg 工具
-//! 职责：解析捆绑/系统 `ffmpeg` / `ffprobe`；HEIC 解码；视频首帧；HEVC→H.264 播放代理转码
+//! 职责：解析捆绑/系统 `ffmpeg`；HEIC 解码；视频首帧；HEVC→H.264 播放代理转码；视频元信息探测（`ffmpeg -i`）
 //! 适用：Windows 发布包 `resources/ffmpeg.exe`；开发期 `pnpm run cs:ffmpeg-fetch`
 //!
 //! Apple HEIC 为 512×512 瓦片网格；`-map 0:v:0` 只会解出单块瓦片，必须让 demuxer 自行拼合全图。
@@ -15,7 +15,6 @@ use tauri::{AppHandle, Manager};
 
 /// 与 `tauri.conf.json > bundle.resources` 路径一致
 pub const FFMPEG_BUNDLE_PATH: &str = "resources/ffmpeg.exe";
-pub const FFPROBE_BUNDLE_PATH: &str = "resources/ffprobe.exe";
 
 /// HEVC 转 H.264 播放代理超时（秒）；实况 MOV 通常数秒，长片需更久
 pub const PLAYBACK_TRANSCODE_TIMEOUT_SECS: u64 = 180;
@@ -77,75 +76,22 @@ fn which_ffmpeg_in_path() -> Option<PathBuf> {
   None
 }
 
-/// 解析 ffprobe 可执行文件（与 ffmpeg 同目录 bundle）
-pub fn resolve_ffprobe_binary(app: &AppHandle) -> Option<PathBuf> {
-  if let Ok(raw) = std::env::var("ALBUM_FFPROBE_CMD") {
-    let path = PathBuf::from(raw.trim());
-    if path.is_file() {
-      return Some(path);
-    }
-  }
-
-  let mut checked: Vec<PathBuf> = Vec::new();
-  if let Ok(resolved) = app
-    .path()
-    .resolve(FFPROBE_BUNDLE_PATH, tauri::path::BaseDirectory::Resource)
-  {
-    checked.push(resolved);
-  }
-  #[cfg(debug_assertions)]
-  {
-    checked.push(
-      PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("resources")
-        .join("ffprobe.exe"),
-    );
-  }
-  for path in checked {
-    if path.is_file() {
-      return Some(path);
-    }
-  }
-  which_tool_in_path("ffprobe")
-}
-
-fn which_tool_in_path(name: &str) -> Option<PathBuf> {
-  let path_var = std::env::var_os("PATH")?;
-  for dir in std::env::split_paths(&path_var) {
-    #[cfg(windows)]
-    let candidate = dir.join(format!("{name}.exe"));
-    #[cfg(not(windows))]
-    let candidate = dir.join(name);
-    if candidate.is_file() {
-      return Some(candidate);
-    }
-  }
-  None
-}
-
-/// 一次 ffprobe：编码名 + 宽高 + 时长（打开视频 / 扫描回填复用，避免多次起进程）
+/// 一次探测：编码名 + 宽高 + 时长（打开视频 / 扫描回填复用，避免多次起进程）
 #[derive(Debug, Clone, Default)]
 pub struct VideoStreamInfo {
   pub codec: Option<String>,
   pub width: Option<u32>,
   pub height: Option<u32>,
-  /// 容器时长（毫秒）；ffprobe 报 `N/A` 或 ≤0 时为 None
+  /// 容器时长（毫秒）；ffmpeg 报 `N/A` 或 ≤0 时为 None
   pub duration_ms: Option<u64>,
 }
 
-/// 读取视频流 codec / width / height 与容器 duration；失败返回 None（stdout 空或非成功）
-pub fn probe_video_stream_info(ffprobe: &Path, input: &Path) -> Option<VideoStreamInfo> {
-  let mut cmd = Command::new(ffprobe);
-  cmd.args([
-    "-v",
-    "error",
-    "-select_streams",
-    "v:0",
-    "-show_entries",
-    "stream=codec_name,width,height:format=duration",
-    "-of",
-    "default=noprint_wrappers=1",
-  ]);
+/// 读取视频流 codec / width / height 与容器 duration；失败返回 None（stderr 无 Video 行与 Duration 行）
+/// @note 借 `ffmpeg -hide_banner -i` 探测，不再捆绑 ffprobe：仅探测不输出时 ffmpeg 退出码恒为 1，
+///       不能按 `status.success()` 判失败，须解析 stderr；Stream 行为 info 级，禁加 `-loglevel error`
+pub fn probe_video_stream_info(ffmpeg: &Path, input: &Path) -> Option<VideoStreamInfo> {
+  let mut cmd = Command::new(ffmpeg);
+  cmd.args(["-nostdin", "-hide_banner", "-i"]);
   cmd.arg(input);
   #[cfg(windows)]
   {
@@ -154,32 +100,28 @@ pub fn probe_video_stream_info(ffprobe: &Path, input: &Path) -> Option<VideoStre
     cmd.creation_flags(CREATE_NO_WINDOW);
   }
   let output = cmd.output().ok()?;
-  if !output.status.success() {
-    return None;
-  }
-  parse_video_stream_info(&String::from_utf8_lossy(&output.stdout))
+  parse_ffmpeg_probe_info(&String::from_utf8_lossy(&output.stderr))
 }
 
-/// 解析 ffprobe `key=value` 输出；stream 与 format 两段混排，用 key 区分比按 CSV 列位更稳
-fn parse_video_stream_info(stdout: &str) -> Option<VideoStreamInfo> {
+/// 解析 `ffmpeg -i` stderr：Duration 行与首条视频 Stream 行各自独立提取，缺失即 None
+/// @note 纯图片同样有 Video 行（如 `Video: png`）；音频/损坏文件无 Video 行
+fn parse_ffmpeg_probe_info(stderr: &str) -> Option<VideoStreamInfo> {
   let mut info = VideoStreamInfo::default();
-  for line in stdout.lines() {
-    let Some((key, value)) = line.trim().split_once('=') else {
-      continue;
-    };
-    let value = value.trim();
-    match key.trim() {
-      "codec_name" if !value.is_empty() => info.codec = Some(value.to_lowercase()),
-      "width" => info.width = value.parse::<u32>().ok().filter(|&w| w > 0),
-      "height" => info.height = value.parse::<u32>().ok().filter(|&h| h > 0),
-      "duration" => {
-        info.duration_ms = value
-          .parse::<f64>()
-          .ok()
-          .filter(|s| s.is_finite() && *s > 0.0)
-          .map(|s| (s * 1000.0).round() as u64)
+  let mut seen_video = false;
+  for line in stderr.lines() {
+    let line = line.trim();
+    if info.duration_ms.is_none() {
+      if let Some(rest) = line.strip_prefix("Duration: ") {
+        info.duration_ms = parse_hms_duration(rest.split(',').next().unwrap_or("").trim());
       }
-      _ => {}
+    }
+    if !seen_video {
+      if let Some((codec, width, height)) = parse_video_stream_line(line) {
+        seen_video = true;
+        info.codec = codec;
+        info.width = width;
+        info.height = height;
+      }
     }
   }
   if info.codec.is_none()
@@ -192,9 +134,48 @@ fn parse_video_stream_info(stdout: &str) -> Option<VideoStreamInfo> {
   Some(info)
 }
 
+/// 视频流行 → codec + 宽高；非视频流行（Audio / Subtitle）返回 None；只取第一条等价 `v:0`
+/// 行样例：`Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 1920x1080 [SAR 1:1 DAR 16:9]`
+fn parse_video_stream_line(line: &str) -> Option<(Option<String>, Option<u32>, Option<u32>)> {
+  let payload = line.split_once("Video: ")?.1;
+  let codec = payload
+    .split_whitespace()
+    .next()
+    .map(|t| t.trim_matches(',').to_lowercase())
+    .filter(|t| !t.is_empty());
+  let dims = first_wxh(payload);
+  Some((codec, dims.map(|d| d.0), dims.map(|d| d.1)))
+}
+
+/// payload 中第一个 `WxH`（`SAR 1:1`、`DAR 16:9` 无 x 不误配；codec tag 的 `0x31…` 因宽为 0 被滤）
+fn first_wxh(payload: &str) -> Option<(u32, u32)> {
+  payload
+    .split(|c: char| !(c.is_ascii_digit() || c == 'x'))
+    .filter_map(|token| {
+      let (w, h) = token.split_once('x')?;
+      let w = w.parse::<u32>().ok()?;
+      let h = h.parse::<u32>().ok()?;
+      (w > 0 && h > 0).then_some((w, h))
+    })
+    .next()
+}
+
+/// `HH:MM:SS.xx` → 毫秒；`N/A` 或非法输入返回 None
+fn parse_hms_duration(raw: &str) -> Option<u64> {
+  let parts: Vec<&str> = raw.split(':').collect();
+  if parts.len() != 3 {
+    return None;
+  }
+  let h: f64 = parts[0].parse().ok()?;
+  let m: f64 = parts[1].parse().ok()?;
+  let s: f64 = parts[2].parse().ok()?;
+  let total = h * 3600.0 + m * 60.0 + s;
+  (total.is_finite() && total > 0.0).then_some((total * 1000.0).round() as u64)
+}
+
 /// 读取视频流 codec_name（如 hevc / h264）；无视频流或失败返回 None
-pub fn probe_video_codec(ffprobe: &Path, input: &Path) -> Option<String> {
-  probe_video_stream_info(ffprobe, input)?.codec
+pub fn probe_video_codec(ffmpeg: &Path, input: &Path) -> Option<String> {
+  probe_video_stream_info(ffmpeg, input)?.codec
 }
 
 /// WebView2 `<video>` 是否需转码：HEVC 在 Windows 上常缺系统解码器
@@ -206,8 +187,8 @@ pub fn needs_playback_transcode(codec: &str) -> bool {
 }
 
 /// 代理 MP4 是否可被 WebView 硬解（H.264 baseline 兼容）
-pub fn is_web_playable_h264(ffprobe: &Path, input: &Path) -> bool {
-  probe_video_codec(ffprobe, input).is_some_and(|c| c == "h264")
+pub fn is_web_playable_h264(ffmpeg: &Path, input: &Path) -> bool {
+  probe_video_codec(ffmpeg, input).is_some_and(|c| c == "h264")
 }
 
 /// iPhone / iCloud 落盘 MOV 一律走代理：codec 探测不可靠且实况多为 HEVC
@@ -639,9 +620,9 @@ mod tests {
 
   #[test]
   fn parse_stream_info_with_duration() {
-    let out = "codec_name=hevc\r\nwidth=1920\r\nheight=1080\r\nduration=12.345678\r\n";
-    let info = parse_video_stream_info(out).expect("parsed");
-    assert_eq!(info.codec.as_deref(), Some("hevc"));
+    let out = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'in.mp4':\r\n  Duration: 00:00:12.345678, start: 0.000000, bitrate: 220 kb/s\r\n    Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 1920x1080 [SAR 1:1 DAR 16:9], 214 kb/s, 30 fps\r\n";
+    let info = parse_ffmpeg_probe_info(out).expect("parsed");
+    assert_eq!(info.codec.as_deref(), Some("h264"));
     assert_eq!(info.width, Some(1920));
     assert_eq!(info.height, Some(1080));
     assert_eq!(info.duration_ms, Some(12_346));
@@ -649,10 +630,13 @@ mod tests {
 
   #[test]
   fn parse_stream_info_duration_na() {
-    let info = parse_video_stream_info("codec_name=h264\nwidth=640\nheight=480\nduration=N/A\n")
-      .expect("parsed");
+    let info = parse_ffmpeg_probe_info(
+      "  Duration: N/A, start: 0.000000, bitrate: N/A\r\n    Stream #0:0: Video: h264 (Baseline), yuv420p, 640x480 [SAR 1:1 DAR 4:3], 30 fps\r\n",
+    )
+    .expect("parsed");
     assert_eq!(info.duration_ms, None);
-    assert!(parse_video_stream_info("").is_none());
+    assert_eq!(info.width, Some(640));
+    assert!(parse_ffmpeg_probe_info("").is_none());
   }
 
   #[test]

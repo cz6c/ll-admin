@@ -282,7 +282,7 @@ pub fn generate_thumbnail(
   let thumb_ready = nonempty_file(&cache_file);
 
   if thumb_ready {
-    // 缓存命中未解码：栅格轻量探测尺寸；视频正式分辨率改打开时 ffprobe，此处不写
+    // 缓存命中未解码：栅格轻量探测尺寸；视频正式分辨率改打开时 ffmpeg 探测，此处不写
     let (width, height) = if is_video_ext(&ext) {
       (None, None)
     } else {
@@ -338,7 +338,7 @@ pub fn generate_thumbnail(
   };
 
   // 宽高：超大图可能经 scale 解码，元数据必须用文件头，不能写缩略图像素
-  // 视频封面帧尺寸不作正式分辨率（打开时 ffprobe）
+  // 视频封面帧尺寸不作正式分辨率（打开时 ffmpeg 探测）
   let (width, height) = if is_video_ext(&ext) {
     (None, None)
   } else {

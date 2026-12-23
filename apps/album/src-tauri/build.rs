@@ -6,9 +6,9 @@ fn main() {
   println!("cargo:rerun-if-changed=icons/128x128.png");
   println!("cargo:rerun-if-changed=icons/128x128@2x.png");
   println!("cargo:rerun-if-changed=icons/ccode-icon-b.png");
+  println!("cargo:rerun-if-changed=resources/icloud-sync-agent");
   println!("cargo:rerun-if-changed=resources/icloud-sync-agent.exe");
   println!("cargo:rerun-if-changed=resources/ffmpeg.exe");
-  println!("cargo:rerun-if-changed=resources/ffprobe.exe");
   inject_vite_base_url();
   tauri_build::build()
 }

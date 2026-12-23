@@ -1,22 +1,26 @@
-# PyInstaller build — icloud-sync-agent.exe → src-tauri/resources/
-# Maintainer flow: see README.md; invoked by `pnpm run cs:sidecar-build` from apps/admin.
+# PyInstaller onedir build — icloud-sync-agent/ → src-tauri/resources/
+# Maintainer flow: see README.md; invoked by `pnpm run cs:sidecar-build` from apps/album.
+# onedir 避免 onefile 运行时解压到临时目录，降低杀软启发式误报。
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 $Root = $PSScriptRoot
 $Dist = Join-Path $Root "dist"
+$AgentName = "icloud-sync-agent"
 $ExeName = "icloud-sync-agent.exe"
 $AgentPy = Join-Path $Root "agent.py"
 $ProtocolPy = Join-Path $Root "protocol.py"
 $Requirements = Join-Path $Root "requirements.txt"
 $VenvDir = Join-Path $Root ".venv"
 $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
-$PyInstaller = Join-Path $VenvDir "Scripts\pyinstaller.exe"
 $ResourcesDir = Join-Path $Root "..\..\src-tauri\resources"
-$ResourceExe = Join-Path $ResourcesDir $ExeName
+$ResourceDir = Join-Path $ResourcesDir $AgentName
+$ResourceExe = Join-Path $ResourceDir $ExeName
+$LegacyResourceExe = Join-Path $ResourcesDir $ExeName
+$ScanScript = Join-Path $Root "..\..\scripts\defenderScan.ps1"
 
-Write-Host "[icloud-sync] build.ps1 — PyInstaller one-file build" -ForegroundColor Cyan
+Write-Host "[icloud-sync] build.ps1 — PyInstaller onedir build" -ForegroundColor Cyan
 
 foreach ($path in @($AgentPy, $ProtocolPy, $Requirements)) {
     if (-not (Test-Path $path)) {
@@ -52,15 +56,16 @@ if (-not (Test-Path $VendorSrc)) {
 Write-Host "Installing/updating sidecar dependencies + PyInstaller ..." -ForegroundColor Yellow
 & $VenvPython -m pip install -q -r $Requirements pyinstaller
 
-& $PyInstaller `
-    --onefile `
+# 入口点 pyinstaller.exe 可能静默崩溃（退出码非零但无输出），改走 python -m 更稳；
+# 原生命令不受 $ErrorActionPreference 约束，必须显式检查 $LASTEXITCODE，避免失败后误用旧产物
+& $VenvPython -m PyInstaller `
+    --onedir `
     --name icloud-sync-agent `
     --clean `
     --distpath $Dist `
     --workpath (Join-Path $Root "build") `
     --specpath $Root `
     --paths $VendorSrc `
-    --add-data "$(Join-Path $Root 'vendor');vendor" `
     --collect-submodules pyicloud_ipd `
     --collect-submodules foundation `
     --hidden-import pyicloud_ipd.base `
@@ -70,16 +75,28 @@ Write-Host "Installing/updating sidecar dependencies + PyInstaller ..." -Foregro
     --noconsole `
     $AgentPy
 
-$BuiltExe = Join-Path $Dist $ExeName
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller failed with exit code $LASTEXITCODE"
+}
+
+$BuiltDir = Join-Path $Dist $AgentName
+$BuiltExe = Join-Path $BuiltDir $ExeName
 if (-not (Test-Path $BuiltExe)) {
     throw "Build failed: $BuiltExe missing"
 }
 
 New-Item -ItemType Directory -Force $ResourcesDir | Out-Null
-Copy-Item $BuiltExe $ResourceExe -Force
+if (Test-Path $ResourceDir) {
+    Remove-Item -Recurse -Force $ResourceDir
+}
+Copy-Item -Recurse $BuiltDir $ResourceDir
+# 旧 onefile 单文件若残留，启动器可能仍命中，构建后清掉
+if (Test-Path $LegacyResourceExe) {
+    Remove-Item -Force $LegacyResourceExe
+}
 
-$SizeMb = [math]::Round((Get-Item $ResourceExe).Length / 1MB, 1)
-Write-Host "Built: $ResourceExe ($SizeMb MB)" -ForegroundColor Green
+$SizeMb = [math]::Round(((Get-ChildItem $ResourceDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
+Write-Host "Built: $ResourceDir ($SizeMb MB)" -ForegroundColor Green
 
 Write-Host "Smoke: version handshake ..." -ForegroundColor Yellow
 $versionOut = ('{"cmd":"version"}' | & $ResourceExe | Out-String).Trim()
@@ -112,3 +129,11 @@ if ($probeJson.type -ne "vendor_probe" -or -not $probeJson.ok) {
 }
 
 Write-Host "Smoke OK: vendor_probe" -ForegroundColor Green
+
+if (Test-Path $ScanScript) {
+    Write-Host "Defender scan: sidecar onedir ..." -ForegroundColor Yellow
+    & $ScanScript -Path $ResourceDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Defender scan failed for $ResourceDir (exit $LASTEXITCODE)"
+    }
+}

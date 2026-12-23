@@ -1,7 +1,7 @@
 /**
  * 相册视频播放路径解析
  * 职责：按需调用 Rust 将 HEVC 转 H.264 代理，供 `<video>` / LivePhotoPlayer 使用
- * 单独视频打开时顺带带回 ffprobe 分辨率（Live mov 不写到 still 行）
+ * 单独视频打开时顺带带回 ffmpeg 探测分辨率（Live mov 不写到 still 行）
  */
 import { ensureAlbumPlayback } from "@/api/album";
 import { convertFileSrc } from "@tauri-apps/api/core";

@@ -19,7 +19,7 @@ export interface AlbumPlaybackResult {
 
 /**
  * 确保视频可在 WebView 中播放：HEVC 转 H.264 MP4 缓存，H.264 等直接返回原路径
- * 单独视频会顺带 ffprobe 分辨率并落库
+ * 单独视频会顺带 ffmpeg 探测分辨率并落库
  * @param path 源视频绝对路径
  */
 export async function ensureAlbumPlayback(path: string): Promise<AlbumPlaybackResult> {

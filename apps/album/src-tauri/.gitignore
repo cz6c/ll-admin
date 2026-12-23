@@ -5,8 +5,8 @@
 
 # PyInstaller sidecar (built via pnpm run cs:sidecar-build; do not commit large binary)
 /resources/icloud-sync-agent.exe
+/resources/icloud-sync-agent/
 /resources/ffmpeg.exe
-/resources/ffprobe.exe
 # 二期 LaMa 本地残留（已撤主路径，勿入库）
 /resources/lama_*.onnx
 /resources/onnxruntime*.dll

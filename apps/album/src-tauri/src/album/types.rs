@@ -209,7 +209,7 @@ pub struct AlbumPathRename {
   pub to: String,
 }
 
-/// `album_ensure_playback` 返回：可播放路径 + 可选 ffprobe 分辨率（单独视频落库用）
+/// `album_ensure_playback` 返回：可播放路径 + 可选 ffmpeg 探测分辨率（单独视频落库用）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumPlaybackResult {

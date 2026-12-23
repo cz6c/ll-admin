@@ -60,7 +60,7 @@ pnpm run cs:build     # 打包（会先构建 sidecar）
 # 1. 构建 workspace 公共包（入口在 dist/，未提交到 git）
 pnpm --filter @llcz/common build
 
-# 2. 构建 sidecar → src-tauri/resources/icloud-sync-agent.exe
+# 2. 构建 sidecar → src-tauri/resources/icloud-sync-agent/
 pnpm run cs:sidecar-build
 
 # 3. 启动桌面端开发
@@ -70,7 +70,7 @@ pnpm run cs:dev
 **说明：**
 
 - 安装 Rust / Python 后需**重启终端**（或重启 IDE），确保 `cargo`、`python` 在 PATH 中。
-- `icloud-sync-agent.exe` 已加入 `src-tauri/.gitignore`，克隆后需执行一次 `cs:sidecar-build`。
+- `resources/icloud-sync-agent/` 已加入 `src-tauri/.gitignore`，克隆后需执行一次 `cs:sidecar-build`。
 - 登录/API 依赖后端时，另开终端在仓库根目录执行 `pnpm dev:server`。
 - sidecar 开发细节见 [`sidecar/icloudSync/README.md`](./sidecar/icloudSync/README.md)。
 

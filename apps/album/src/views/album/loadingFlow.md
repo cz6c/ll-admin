@@ -3,7 +3,7 @@
 > **职责：** 扫描本地根 → 秒出宫格 → 后台展示资产（缩略图/HEIC 预览/尺寸）→ 元数据补空 → 按类型处理播放代理。  
 > **页面：** `index.vue` · `MediaViewer.vue` · `LivePhotoPlayer.vue`  
 > **实现：** `src-tauri/src/album/`（mod / scanner / thumbnail / db / media_meta / watcher / ffmpeg …）  
-> **前置：** 设置页已配 `rootDir`；HEIC/视频建议捆绑 `ffmpeg` + `ffprobe`  
+> **前置：** 设置页已配 `rootDir`；HEIC/视频建议捆绑 `ffmpeg`  
 > **对齐：** 2026-10-16
 
 姊妹文档：[云同步](./icloudSync/cloudSyncFlow.md) · [登录](./icloudSync/loginFlow.md) · [表目录](./schemaCatalog.md)
@@ -28,7 +28,7 @@
 | 对象 | ④ 时机 | 说明 |
 |------|--------|------|
 | **HEVC / MOV** | **预热**：②③ 之后同 pipeline 转 `_play.mp4` | 实况与普通 HEVC 都走；打开命中缓存 |
-| **H.264 且非 MOV** | **预热时写结论**：`playback_path` = 源路径 | 不转码、之后不再 ffprobe |
+| **H.264 且非 MOV** | **预热时写结论**：`playback_path` = 源路径 | 不转码、之后不再探测 |
 | 已有有效 `playback_path` | 跳过 | 非空文件才算命中 |
 | 缓存未命中 | **兜底**：`album_ensure_playback` | 打日志；不作为主路径 |
 
@@ -50,7 +50,7 @@ Viewer / LivePhotoPlayer：**优先**已有 `playbackPath`。查看器把前后�
 | 栅格 ≤8MP | ② 解码成功 | 解码图宽高 | EXIF 覆盖；缩略图像素冒充原图 |
 | 栅格 &gt;8MP | ② 边解边缩出缩略图 | **文件头**宽高 | 把缩略图边长写入 `width`/`height` |
 | HEIC | ② 预览 JPEG 落盘后 | 预览 JPEG 的 `image_dimensions`（与源同分辨率） | 用 316 缩略图尺寸；为缩略图再持有全尺寸位图 |
-| 单独视频 | 时长回填或打开兜底 | **`ffprobe` stream 宽高** | 海报帧当正式分辨率 |
+| 单独视频 | 时长回填或打开兜底 | **ffmpeg 探测 stream 宽高** | 海报帧当正式分辨率 |
 | 非视频兜底 | ② 末轻量探测 | 文件头；HEIC 读不到则预览 JPEG | 不覆盖已有值 |
 
 说明：抽首帧 ≠ 整段解码。宫格 WebP 边长约 316。8MP 只决定普通栅格缩略图是否整图进内存，不裁 HEIC 预览，也不裁查看器里的 JPEG 原图。
@@ -72,8 +72,8 @@ Viewer / LivePhotoPlayer：**优先**已有 `playbackPath`。查看器把前后�
   → 并行②：小图池与 HEIC 池分开（HEIC 常态 ≤2，内存吃紧 ≤1）
   → 成功：磁盘 partial→rename；emit thumb-ready
   → 【落库②】每 8 条 flush：thumb_path/preview/width/height + 同批 meta 元数据
-  → ③：仅补 capture_at、camera；非视频缺尺寸；视频 ffprobe 时长/分辨率
-  → 【落库③】meta 16 / 尺寸 32 / ffprobe 12 条一批
+  → ③：仅补 capture_at、camera；非视频缺尺寸；视频 ffmpeg 探测时长/分辨率
+  → 【落库③】meta 16 / 尺寸 32 / 探测 12 条一批
   → ④：实况 MOV + 缺结论的普通视频；HEVC/MOV 转代理，H.264 非 MOV 写源路径
   → 【落库④】每段 8 条转码后 flush playback_path（刷新只续剩余项）
   → 末尾回填：缺 meta / 缺播放结论（仍按上列批量）
@@ -88,7 +88,7 @@ Viewer / LivePhotoPlayer：**优先**已有 `playbackPath`。查看器把前后�
 - 打开才生成 preview / 播放代理作为主路径  
 - Live 宫格用 mov 首帧  
 - discover 跑 EXIF / 转码  
-- 海报尺寸覆盖 ffprobe  
+- 海报尺寸覆盖 ffmpeg 探测  
 - 按内容哈希共用缓存（删除一条路径会拆掉别人的文件）  
 
 ### 实现切片
@@ -96,7 +96,7 @@ Viewer / LivePhotoPlayer：**优先**已有 `playbackPath`。查看器把前后�
 | # | 项 | 状态 |
 |---|----|------|
 | A | 本文方案落盘 | ✅ |
-| B | 视频分辨率走 ffprobe（时长回填或打开兜底），不写海报尺寸；EXIF 只补时间+机型 | ✅ |
+| B | 视频分辨率走 ffmpeg 探测（时长回填或打开兜底），不写海报尺寸；EXIF 只补时间+机型 | ✅ |
 | C | Live mov 与 HEVC 扫描预热；H.264 非 MOV 记源路径；Viewer 优先 playbackPath | ✅ |
 | E | 性能：转码全局 ≤2 且单飞；HEIC 与小图分池；边解边缩；管道出帧；原子写；孤儿缓存清理 | ✅ |
 
@@ -141,7 +141,7 @@ flowchart TB
   subgraph p3["③ 元数据 / 尺寸 / 时长（② 段落后顺序执行）"]
     M1[缺 capture / camera] --> M2["落库：每 16 条 update_meta_fill_batch"]
     M3[非视频缺 width / height] --> M4["落库：每 32 条 update_dimensions_batch"]
-    M5[视频缺 duration_ms] --> M6["落库：每 12 条 ffprobe 后 duration + 分辨率"]
+    M5[视频缺 duration_ms] --> M6["落库：每 12 条探测后 duration + 分辨率"]
   end
 
   subgraph p4["④ 播放预热 live-proxy（进度文案「组装实况」）"]
@@ -162,7 +162,7 @@ flowchart TB
 | ② thumb | `thumb_path` `preview_path` `width` `height` + 元数据 | **8** | 缓冲满 8 / 本 pending 结束 / **刷新取消前 flush** |
 | ③ meta | `capture_at` `camera` `capture_at_probed` | **16** | 每批 EXIF 解析完 |
 | ③ 尺寸 | `width` `height` | **32** | 文件头探测累积满批 |
-| ③ 时长 | `duration_ms`（顺带分辨率） | **12** | 每批 ffprobe worker 结束 |
+| ③ 时长 | `duration_ms`（顺带分辨率） | **12** | 每批探测 worker 结束 |
 | ④ playback | `playback_path` | **8**（段） | 每段转码 join 后；刷新已落库项不再入队 |
 | 打开兜底 | `playback_path` 等 | 单条 | `album_ensure_playback`（非正常扫库主路径） |
 
@@ -219,7 +219,7 @@ flowchart TB
 | 同步入库 `enqueue_thumbs_from_sync` | iCloud/QQ 落盘后**仅静默** upsert `media.db`（origin/时间）；**不**入 pending、**不**启出图；用户点刷新 `album_scan` 再挂列表并出图 |
 | `album_cancel_scan` | 取消 pipeline（离页）；force 全扫由内部 cancel |
 | `album_get/save_settings` | `rootDir`；改 root 会强制下次全扫 |
-| `album_ensure_playback` | 播放缓存未命中时的兜底；命中则不再 ffprobe。需要转码时顺带把分辨率落库 |
+| `album_ensure_playback` | 播放缓存未命中时的兜底；命中则不再探测。需要转码时顺带把分辨率落库 |
 | `album_nudge_playback` | 查看器邻项插到预热队首；预热进行中由扫描循环消化 |
 | `album_delete_local` | 原媒体回收站；缓存永久删；清 media.db；不碰 sync |
 | `album_find_local_duplicates` | media.origin* 正本 vs 其它副本 |
@@ -264,9 +264,9 @@ hash ← stem + modified + size（目录代际在 v{N}）
 3. 并行②：小图与 HEIC 分池。HEIC 常态最多 2 路（可用内存 &lt; 2GB 时 1 路）；两边同时跑时小图池最多 2。视频抽帧**不写**海报尺寸。栅格超过约 8MP 边解边缩，不超过则进程内解码。  
 4. ③ 限并发（约 4）仅补时间/机型；图尺寸走文件头，HEIC 用预览 JPEG。  
 5. ④ 预热实况 MOV 与缺结论的普通视频。全局转码槽常态 2、内存吃紧 1；同一输出单飞；单进程 `-threads 2`。最长边 &gt; 3840 才收到 3840，CRF 23 / `veryfast` 不变。H.264 非 MOV 把源路径写入 `playback_path`。转码失败同样 `fail_count++`。  
-6. 打开时缓存命中直接返回。未命中才 `ensure_playback`（日志 + 至多一次 ffprobe）。  
+6. 打开时缓存命中直接返回。未命中才 `ensure_playback`（日志 + 至多一次探测）。  
 7. 写副作用前校验 `pipeline_epoch`。
-8. **分阶段小批量落库**（`scanner.rs` 常量）：② thumb **8**、③ meta **16** / 尺寸 **32** / ffprobe **12**、④ 播放代理每段 **8** 条转码后 flush；取消/刷新前 flush 缓冲，刷新后只排 `media.db` 仍缺的项。
+8. **分阶段小批量落库**（`scanner.rs` 常量）：② thumb **8**、③ meta **16** / 尺寸 **32** / 探测 **12**、④ 播放代理每段 **8** 条转码后 flush；取消/刷新前 flush 缓冲，刷新后只排 `media.db` 仍缺的项。
 
 ### 清理重复下载
 
@@ -290,15 +290,15 @@ hash ← stem + modified + size（目录代际在 v{N}）
 完整 stem 相等，或 mov stem 去 `_hevc`/`_heic`/`_mov` 后与静帧 stem 相等 → `livephoto`，MOV 剔出列表。  
 同步命名：`{yyyyMMdd}_{HHmmss}_{id16}.{ext}`（本地时区；账号隔离靠 `iCloudSync/<AppleID>/`、`QzoneSync/<uin>/`；旧 unix 名仍被扫描谓词接受，避免误收进 pending）。
 
-### ffmpeg / ffprobe
+### ffmpeg
 
 | 项 | 说明 |
 |----|------|
-| 解析 | 捆绑 `resources/ffmpeg.exe` + `ffprobe.exe` → 资源目录 → PATH |
+| 解析 | 捆绑 `resources/ffmpeg.exe` → 资源目录 → PATH（探测与处理同一二进制，探测用 `ffmpeg -hide_banner -i`） |
 | 开发 | `pnpm run cs:ffmpeg-fetch` |
 | HEIC | **不加 `-map`**；直接写最终 `_full.jpg`（不经临时 JPEG 再编码）；超时 60s；失败回退 WIC |
 | 视频首帧 | `-ss 0` 在 `-i` 前，管道出 1 帧 JPEG（**不作**正式分辨率） |
-| 视频分辨率 | 时长回填或打开兜底时 ffprobe `codec_name,width,height`；可播结论已入库则打开不再探测 |
+| 视频分辨率 | 时长回填或打开兜底时 `ffmpeg -i` 解析 stderr 取 codec、宽高、时长；可播结论已入库则打开不再探测 |
 | 播放代理 | HEVC/MOV → H.264 `_play.mp4`；扫描期预热。全局最多 2 路，同一文件单飞。最长边 &gt; 3840 才缩小 |
 
 ### Viewer
@@ -320,7 +320,7 @@ hash ← stem + modified + size（目录代际在 v{N}）
 | 宫格长期占位 | 看缩略图进度；查 ffmpeg |
 | HEIC 空白 | 等 preview；或清缓存重扫 |
 | HEIC 只有 512×512 | 清 `thumbs/v*` 重扫 |
-| 视频分辨率不准 | 确认已走 ffprobe，非海报尺寸 |
+| 视频分辨率不准 | 确认已走 ffmpeg 探测，非海报尺寸 |
 | Live / HEVC 打开仍转圈 | 查 `playback_path` 是否已写入且文件非空；邻项 nudge 只加速，全库预热才是主路径 |
 | 文件数不对 / 改文件不更新 | force 刷新 |
 | db 与缓存不一致 | 同时删 `thumbs/` + `media.db` |

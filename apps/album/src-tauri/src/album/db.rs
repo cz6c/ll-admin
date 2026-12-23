@@ -1039,7 +1039,7 @@ pub fn set_capture_at_user_batch(
   Ok((updated, rejected, written, renames))
 }
 
-/// 写入宽高（单独视频打开时 ffprobe 真源；可覆盖错误的海报尺寸）
+/// 写入宽高（单独视频打开时 ffmpeg 探测真源；可覆盖错误的海报尺寸）
 pub fn update_dimensions(
   conn: &Connection,
   path: &str,
@@ -1102,7 +1102,7 @@ pub fn list_videos_missing_duration(conn: &Connection, root: &str) -> Result<Vec
   Ok(rows)
 }
 
-/// 批量写入视频时长（单事务）；0 = 探测失败占位，避免每轮扫描重复起 ffprobe
+/// 批量写入视频时长（单事务）；0 = 探测失败占位，避免每轮扫描重复起 ffmpeg
 pub fn update_duration_batch(conn: &Connection, updates: &[(String, u64)]) -> Result<(), String> {
   if updates.is_empty() {
     return Ok(());

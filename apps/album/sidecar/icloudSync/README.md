@@ -43,9 +43,9 @@ $env:ICLOUD_SYNC_AGENT_CMD = "py -3 E:\path\to\apps\admin\sidecar\icloudSync\age
 pnpm run cs:dev
 ```
 
-`ICLOUD_SYNC_AGENT_CMD` 为完整命令行（含解释器 + 脚本路径）；未设置时 Rust 通过 `app.path().resolve("resources/icloud-sync-agent.exe", BaseDirectory::Resource)` 定位捆绑 exe（与 `tauri.conf.json > bundle.resources` 路径一致）。
+`ICLOUD_SYNC_AGENT_CMD` 为完整命令行（含解释器 + 脚本路径）；未设置时 Rust 通过 `app.path().resolve("resources/icloud-sync-agent/icloud-sync-agent.exe", BaseDirectory::Resource)` 定位捆绑 onedir 入口（与 `tauri.conf.json > bundle.resources` 路径一致）。
 
-## 构建 exe（发布前必跑）
+## 构建 sidecar（发布前必跑）
 
 从 `apps/admin`：
 
@@ -64,18 +64,18 @@ cd apps/admin/sidecar/icloudSync
 
 | 阶段 | 路径 |
 |------|------|
-| PyInstaller 输出 | `sidecar/icloudSync/dist/icloud-sync-agent.exe` |
-| Tauri 资源（复制目标） | `src-tauri/resources/icloud-sync-agent.exe` |
+| PyInstaller 输出 | `sidecar/icloudSync/dist/icloud-sync-agent/`（onedir） |
+| Tauri 资源（复制目标） | `src-tauri/resources/icloud-sync-agent/` |
 
-`pnpm run cs:build` 会自动先跑 `cs:sidecar-build` 再 `tauri build`；也可单独执行 `cs:sidecar-build` 做 sidecar 迭代。  
-`icloud-sync-agent.exe` 已加入 `src-tauri/.gitignore`，勿提交大体积二进制。
+`pnpm run cs:build` 会自动先跑 `cs:sidecar-build` 再 `tauri build`，结束后跑 Defender 扫描；也可单独执行 `cs:sidecar-build` 做 sidecar 迭代。  
+`resources/icloud-sync-agent/` 已加入 `src-tauri/.gitignore`，勿提交大体积二进制。
 
 首次构建会自动创建 `.venv` 并安装 `requirements.txt` + PyInstaller。
 
 构建后冒烟：
 
 ```powershell
-'{"cmd":"version"}' | .\..\..\src-tauri\resources\icloud-sync-agent.exe
+'{"cmd":"version"}' | .\..\..\src-tauri\resources\icloud-sync-agent\icloud-sync-agent.exe
 # 期望: {"type":"version","protocol":1,"agent":"0.1.0"}
 ```
 

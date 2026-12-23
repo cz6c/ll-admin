@@ -20,6 +20,7 @@ import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { useIcloudSyncBackgroundNotify } from "@/views/album/icloudSync/useIcloudSyncBackgroundAlert";
 import { useSettingsStore } from "@/store/modules/settings";
 import { ensureCsWindowMinInnerSize } from "@/utils/tauri";
+import { listen } from "@tauri-apps/api/event";
 import { FONT_FAMILY, COLOR_PRIMARY, handleThemeStyle, resolvePrimarySeed } from "@/utils/theme";
 
 dayjs.locale("zh-cn");
@@ -85,7 +86,6 @@ onMounted(async () => {
   syncCsOverlayOffset();
   // 先卡客户区下限，再挂导航监听，避免启动瞬间可缩到外框 min 以下
   await ensureCsWindowMinInnerSize();
-  const { listen } = await import("@tauri-apps/api/event");
   listen<string>("app:navigate", event => {
     const target = resolveAppNavigate(String(event.payload || "album"));
     if (target === "__open_cs_settings__") {

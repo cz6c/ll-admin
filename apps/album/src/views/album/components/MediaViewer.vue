@@ -258,7 +258,7 @@ const cameraLabel = computed(() => {
   return s || null;
 });
 
-/** 分辨率：图/Live 用文件字段；单独视频优先打开时 ffprobe 结果 */
+/** 分辨率：图/Live 用文件字段；单独视频优先打开时 ffmpeg 探测结果 */
 const resolutionLabel = computed(() => {
   const file = current.value?.file;
   if (!file) return null;

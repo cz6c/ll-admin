@@ -17,6 +17,7 @@ import {
 import { isTauri } from "@/utils/tauri";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { emitTo, listen } from "@tauri-apps/api/event";
 
 defineOptions({ name: "SyncFloatWindow" });
 
@@ -102,7 +103,6 @@ async function hydrate() {
 
 async function openIcloudAndHide() {
   try {
-    const { emitTo } = await import("@tauri-apps/api/event");
     await emitTo("main", "app:navigate", "icloud");
   } catch {
     /* 主窗未就绪时仍尝试聚焦 */
@@ -168,7 +168,6 @@ onMounted(async () => {
   document.documentElement.classList.add("sync-float-root");
   await hydrate();
   if (!isTauri()) return;
-  const { listen } = await import("@tauri-apps/api/event");
   unlisteners.push(
     await listen<IcloudSyncJobStatusResult>(ICLOUD_SYNC_JOB_STATUS_EVENT, ev => {
       applySyncStatus(ev.payload);

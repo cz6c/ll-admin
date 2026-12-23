@@ -3,6 +3,7 @@
  * 职责：区分 WebView 壳与浏览器；保证主窗客户区不低于设计最小尺寸
  * 适用：CS 菜单/路由、invoke 前守卫、CS 启动时窗口约束
  */
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 
 /** CS 主窗客户区最小宽（逻辑像素），与布局设计下限一致 */
 export const CS_WINDOW_MIN_INNER_WIDTH = 1228;
@@ -21,7 +22,6 @@ export function isTauri(): boolean {
 export async function ensureCsWindowMinInnerSize(width = CS_WINDOW_MIN_INNER_WIDTH, height = CS_WINDOW_MIN_INNER_HEIGHT): Promise<void> {
   if (!isTauri()) return;
   try {
-    const { getCurrentWindow, LogicalSize } = await import("@tauri-apps/api/window");
     const win = getCurrentWindow();
     const minSize = new LogicalSize(width, height);
     await win.setMinSize(minSize);

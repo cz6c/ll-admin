@@ -55,9 +55,8 @@
       }
     },
     "resources": [
-      "resources/icloud-sync-agent.exe",
-      "resources/ffmpeg.exe",
-      "resources/ffprobe.exe"
+      "resources/icloud-sync-agent/",
+      "resources/ffmpeg.exe"
     ]
   }
 }

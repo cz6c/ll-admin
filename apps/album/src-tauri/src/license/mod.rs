@@ -203,19 +203,33 @@ fn hostname() -> Result<String, ()> {
 
 #[cfg(windows)]
 fn read_windows_machine_guid() -> Option<String> {
-  use std::process::Command;
-  let output = Command::new("powershell")
-    .args([
-      "-NoProfile",
-      "-Command",
-      "(Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Cryptography' -Name MachineGuid).MachineGuid",
-    ])
-    .output()
-    .ok()?;
-  if !output.status.success() {
+  use windows::core::w;
+  use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+
+  // 直接读注册表：发布包是窗口进程，拉起 powershell 会闪控制台；卷序列号已走 Win32 API
+  let mut buf = [0u16; 128];
+  let mut size = std::mem::size_of_val(&buf) as u32;
+  let status = unsafe {
+    RegGetValueW(
+      HKEY_LOCAL_MACHINE,
+      w!("SOFTWARE\\Microsoft\\Cryptography"),
+      w!("MachineGuid"),
+      RRF_RT_REG_SZ,
+      None,
+      Some(buf.as_mut_ptr().cast()),
+      Some(&mut size),
+    )
+  };
+  if status.is_err() {
     return None;
   }
-  let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+  let wchar_len = (size as usize / 2).min(buf.len());
+  let slice = if wchar_len > 0 && buf[wchar_len - 1] == 0 {
+    &buf[..wchar_len - 1]
+  } else {
+    &buf[..wchar_len]
+  };
+  let s = String::from_utf16_lossy(slice).trim().to_string();
   if s.is_empty() {
     None
   } else {
@@ -497,4 +511,14 @@ pub async fn license_clear_token(app: AppHandle) -> Result<(), String> {
   })
   .await
   .map_err(|e| format!("后台任务失败: {e}"))?
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+  #[test]
+  fn machine_guid_readable_from_registry() {
+    let guid = super::read_windows_machine_guid().expect("MachineGuid");
+    assert!(!guid.is_empty());
+    assert!(guid.contains('-'));
+  }
 }

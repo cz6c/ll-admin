@@ -77,7 +77,7 @@ fn emit_thumb_ready(
   );
 }
 
-/// 视频时长回填专用推送：只带时长与 ffprobe 分辨率，其余字段留空让前端保持原值
+/// 视频时长回填专用推送：只带时长与 ffmpeg 探测分辨率，其余字段留空让前端保持原值
 fn emit_video_probe_ready(
   app: &AppHandle,
   path: &str,
@@ -105,7 +105,7 @@ fn emit_video_probe_ready(
 
 /// EXIF/sync 回填并行度（每线程自开只读 sync 库）
 const META_PARALLEL: usize = 4;
-/// 视频时长 ffprobe 并行度：单次只读容器头，进程启动为主要开销，4 路足够且不抢缩略图 CPU
+/// 视频时长 ffmpeg 探测并行度：单次只读容器头，进程启动为主要开销，4 路足够且不抢缩略图 CPU
 const VIDEO_PROBE_PARALLEL: usize = 4;
 
 // ---- 展示管线写库批量（大批量加载中断后只续跑剩余项；按单条成本取舍） ----
@@ -115,7 +115,7 @@ const THUMB_CACHE_DB_FLUSH: usize = 8;
 const META_DB_FLUSH: usize = 16;
 /// ③ 图片尺寸：仅读文件头，可略大
 const DIMENSIONS_DB_FLUSH: usize = 32;
-/// ③ 视频 ffprobe：子进程开销，每 worker 批次落库
+/// ③ 视频探测：子进程开销，每 worker 批次落库
 const VIDEO_PROBE_DB_FLUSH: usize = 12;
 /// ④ 播放代理转码：极慢，段内并行、段间落库
 const PLAYBACK_PREWARM_SEGMENT: usize = 8;
@@ -272,7 +272,7 @@ fn backfill_missing_image_dimensions(
   persist_image_dimensions_batch(app, conn, &updates);
 }
 
-/// ffprobe 结果分批发写库（取消时也须调用，避免时长阶段整段丢失）
+/// 探测结果分批发写库（取消时也须调用，避免时长阶段整段丢失）
 fn persist_video_probe_batch(
   app: &AppHandle,
   conn: &rusqlite::Connection,
@@ -298,17 +298,17 @@ fn persist_video_probe_batch(
   }
 }
 
-/// 普通视频补时长：并行 ffprobe（顺带拿真实分辨率），分批发写库
-/// @note 探测失败写 0 占位，文件未变更前不再重试；无 ffprobe 时整段跳过、保持 NULL 待下次
+/// 普通视频补时长：并行 ffmpeg 探测（顺带拿真实分辨率），分批发写库
+/// @note 探测失败写 0 占位，文件未变更前不再重试；无 ffmpeg 时整段跳过、保持 NULL 待下次
 fn backfill_video_duration(
   app: &AppHandle,
   conn: &rusqlite::Connection,
   root: &str,
-  ffprobe_bin: Option<&Path>,
+  probe_bin: Option<&Path>,
   cancel: &ScanCancelToken,
   still_current: &(dyn Fn() -> bool + Sync),
 ) {
-  let Some(ffprobe) = ffprobe_bin else {
+  let Some(probe) = probe_bin else {
     return;
   };
   let Ok(paths) = db::list_videos_missing_duration(conn, root) else {
@@ -318,7 +318,7 @@ fn backfill_video_duration(
     return;
   }
 
-  let ffprobe_path = ffprobe.to_path_buf();
+  let probe_path = probe.to_path_buf();
   for paths_batch in paths.chunks(VIDEO_PROBE_DB_FLUSH) {
     if !still_current() || cancel.is_cancelled() {
       return;
@@ -333,7 +333,7 @@ fn backfill_video_duration(
         .chunks(worker_chunk)
         .map(|chunk| {
           let token = token.clone();
-          let ffprobe_path = ffprobe_path.clone();
+          let probe_path = probe_path.clone();
           let chunk: Vec<String> = chunk.to_vec();
           s.spawn(move || {
             let mut out = Vec::with_capacity(chunk.len());
@@ -342,7 +342,7 @@ fn backfill_video_duration(
                 break;
               }
               let info =
-                ffmpeg::probe_video_stream_info(ffprobe_path.as_path(), Path::new(&path));
+                ffmpeg::probe_video_stream_info(probe_path.as_path(), Path::new(&path));
               let duration = info.as_ref().and_then(|i| i.duration_ms).unwrap_or(0);
               let (width, height) = info
                 .map(|i| (i.width, i.height))
@@ -369,7 +369,7 @@ fn live_proxy_jobs(conn: &rusqlite::Connection, root: &str) -> Vec<(String, Stri
 /// 为单个视频生成或复用 `_play.mp4`；H.264 且非 MOV 时直接返回源路径（表示无需代理）
 fn resolve_playback_source(
   ffmpeg_bin: Option<&Path>,
-  ffprobe_bin: Option<&Path>,
+  probe_bin: Option<&Path>,
   cache_dir: &Path,
   source: &str,
 ) -> Option<String> {
@@ -379,8 +379,8 @@ fn resolve_playback_source(
     .unwrap_or("")
     .to_lowercase();
   if !ffmpeg::prefer_playback_proxy(&ext) {
-    if let Some(ffprobe) = ffprobe_bin {
-      if let Some(codec) = ffmpeg::probe_video_codec(ffprobe, Path::new(source)) {
+    if let Some(probe) = probe_bin {
+      if let Some(codec) = ffmpeg::probe_video_codec(probe, Path::new(source)) {
         if !ffmpeg::needs_playback_transcode(&codec) {
           return Some(source.to_string());
         }
@@ -475,14 +475,14 @@ fn flush_playback_prewarm_batch(
 }
 
 /// 实况 MOV 与普通 HEVC 的播放代理后台预热（限并发，不挡宫格）
-/// @note 邻项插在每条扫描任务之前；H.264 非 MOV 把源路径写入 playback_path，避免反复 ffprobe
+/// @note 邻项插在每条扫描任务之前；H.264 非 MOV 把源路径写入 playback_path，避免反复探测
 fn prewarm_live_playback(
   app: &AppHandle,
   conn: &rusqlite::Connection,
   root: &str,
   cache_dir: &Path,
   ffmpeg_bin: Option<&Path>,
-  ffprobe_bin: Option<&Path>,
+  probe_bin: Option<&Path>,
   cancel: &ScanCancelToken,
   still_current: &(dyn Fn() -> bool + Sync),
 ) {
@@ -528,7 +528,7 @@ fn prewarm_live_playback(
               }
               if let Some(nudged) = ffmpeg::pop_playback_nudge() {
                 if let Some(proxy) =
-                  resolve_playback_source(ffmpeg_bin, ffprobe_bin, cache_dir, &nudged)
+                  resolve_playback_source(ffmpeg_bin, probe_bin, cache_dir, &nudged)
                 {
                   ok.push((nudged.clone(), nudged, proxy));
                 } else {
@@ -540,7 +540,7 @@ fn prewarm_live_playback(
                 break;
               };
               if let Some(proxy) =
-                resolve_playback_source(ffmpeg_bin, ffprobe_bin, cache_dir, &mov_path)
+                resolve_playback_source(ffmpeg_bin, probe_bin, cache_dir, &mov_path)
               {
                 ok.push((still_path, mov_path, proxy));
               } else {
@@ -1295,12 +1295,12 @@ pub fn run_thumbnail_pipeline(
       if has_post_thumb_work(conn, &root) {
         backfill_missing_meta(&app, conn, &root, &cancel, &still_current);
         // 时长探测轻量，排在 Live 重转码之前，宫格角标尽早出现
-        let ffprobe_bin = ffmpeg::resolve_ffprobe_binary(&app);
+        let probe_bin = ffmpeg::resolve_ffmpeg_binary(&app);
         backfill_video_duration(
           &app,
           conn,
           &root,
-          ffprobe_bin.as_deref(),
+          probe_bin.as_deref(),
           &cancel,
           &still_current,
         );
@@ -1310,7 +1310,7 @@ pub fn run_thumbnail_pipeline(
           &root,
           &cache_dir,
           ffmpeg_bin.as_deref(),
-          ffprobe_bin.as_deref(),
+          probe_bin.as_deref(),
           &cancel,
           &still_current,
         );

@@ -1,6 +1,6 @@
 # 下载 Windows x64 FFmpeg essentials → src-tauri/resources/ffmpeg.exe
 # 维护：pnpm run cs:ffmpeg-fetch（apps/admin）
-# 来源：GyanD/codexffmpeg essentials（GPL）；仅用于 HEIC 解码
+# 来源：GyanD/codexffmpeg essentials（GPL）；仅用于 HEIC 解码与视频探测（ffmpeg -i）
 
 $ErrorActionPreference = "Stop"
 
@@ -14,12 +14,17 @@ $ZipUrl = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.1/ffmpeg-9
 $ZipName = "ffmpeg-9.0.1-essentials_build.zip"
 $ZipPath = Join-Path $VendorDir $ZipName
 
-$TargetProbe = Join-Path $ResourcesDir "ffprobe.exe"
-
 Write-Host "[ffmpeg-fetch] target: $TargetExe" -ForegroundColor Cyan
 
-if ((Test-Path $TargetExe) -and (Test-Path $TargetProbe)) {
+if (Test-Path $TargetExe) {
   Write-Host "[ffmpeg-fetch] already exists, skip download" -ForegroundColor Green
+  $ScanScript = Join-Path $PSScriptRoot "defenderScan.ps1"
+  if (Test-Path $ScanScript) {
+    & $ScanScript -Path $TargetExe
+    if ($LASTEXITCODE -ne 0) {
+      throw "Defender scan failed for $TargetExe (exit $LASTEXITCODE)"
+    }
+  }
   exit 0
 }
 
@@ -48,12 +53,13 @@ if (-not $BundledExe) {
   throw "ffmpeg.exe not found inside extracted archive"
 }
 
-$BundledProbe = Get-ChildItem -Path $ExtractDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
-$TargetProbe = Join-Path $ResourcesDir "ffprobe.exe"
-
 Copy-Item -Force $BundledExe.FullName $TargetExe
-if ($BundledProbe) {
-  Copy-Item -Force $BundledProbe.FullName $TargetProbe
-  Write-Host "[ffmpeg-fetch] installed: $TargetProbe" -ForegroundColor Green
-}
 Write-Host "[ffmpeg-fetch] installed: $TargetExe ($((Get-Item $TargetExe).Length / 1MB) MB)" -ForegroundColor Green
+
+$ScanScript = Join-Path $PSScriptRoot "defenderScan.ps1"
+if (Test-Path $ScanScript) {
+  & $ScanScript -Path $TargetExe
+  if ($LASTEXITCODE -ne 0) {
+    throw "Defender scan failed for $TargetExe (exit $LASTEXITCODE)"
+  }
+}

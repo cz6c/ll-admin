@@ -1,13 +1,27 @@
 /**
  * 相册 onnxruntime-web 公共运行时
- * 职责：本地 wasm 路径、numThreads、WebGPU 探测、session 创建/warmup/释放、GPU lost 监视
+ * 职责：wasm 路径、numThreads、WebGPU 探测、session 创建/warmup/释放、GPU lost 监视
  * 适用：albumInference.worker / restoreInference.worker（各进程各自 configure）
  * @note S1：numThreads=1，不上 COEP
+ * @note wasm 按需远程加载、不打进安装包（两个 wasm 共 36.6MB）；jsep 仅 WebGPU EP 时才加载
  */
 import * as ort from "onnxruntime-web";
-// 相对路径直接打进产物，避开 onnxruntime-web package exports（未暴露 dist/*.wasm）
-import wasmSimd from "../../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url";
-import wasmSimdJsep from "../../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm?url";
+
+// 须与 package.json onnxruntime-web 版本一致；VITE_ORT_WASM_BASE 可覆盖为自托管地址
+const ORT_WASM_VERSION = "1.21.0";
+const ORT_WASM_FILES = {
+  simd: "ort-wasm-simd-threaded.wasm",
+  jsep: "ort-wasm-simd-threaded.jsep.wasm"
+} as const;
+
+/** wasm 目录 URL：默认 npmmirror 直链（国内可达性好），可被 VITE_ORT_WASM_BASE 覆盖 */
+function resolveOrtWasmBase(): string {
+  const configured = String(import.meta.env.VITE_ORT_WASM_BASE || "").trim();
+  if (configured) {
+    return configured.endsWith("/") ? configured : `${configured}/`;
+  }
+  return `https://registry.npmmirror.com/onnxruntime-web/${ORT_WASM_VERSION}/files/dist/`;
+}
 
 type GpuDeviceLike = { lost: Promise<{ reason?: string }> };
 type GpuAdapterLike = { requestDevice(): Promise<GpuDeviceLike> };
@@ -51,14 +65,15 @@ export function configureAlbumOrtEnv(options?: { numThreads?: number }): void {
   const numThreads = options?.numThreads ?? resolveAlbumOrtNumThreads();
   ort.env.wasm.numThreads = numThreads;
   ort.env.wasm.initTimeout = 30_000;
+  const base = resolveOrtWasmBase();
   ort.env.wasm.wasmPaths = {
-    "ort-wasm-simd-threaded.wasm": wasmSimd,
-    "ort-wasm-simd-threaded.jsep.wasm": wasmSimdJsep
+    [ORT_WASM_FILES.simd]: `${base}${ORT_WASM_FILES.simd}`,
+    [ORT_WASM_FILES.jsep]: `${base}${ORT_WASM_FILES.jsep}`
   };
   console.info(
     `[albumOrtEnv] numThreads=${numThreads} isolated=${Boolean(
       (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated
-    )}`
+    )} wasmBase=${base}`
   );
 }
 

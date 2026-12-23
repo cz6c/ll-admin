@@ -365,8 +365,8 @@ fn ensure_web_playable_video(
   }
 
   let ext = file_ext(src).unwrap_or_default();
-  let ffprobe = ffmpeg::resolve_ffprobe_binary(app);
-  let codec = ffprobe
+  let probe = ffmpeg::resolve_ffmpeg_binary(app);
+  let codec = probe
     .as_ref()
     .and_then(|p| ffmpeg::probe_video_codec(p, src));
   let needs_transcode = ffmpeg::prefer_playback_proxy(&ext)

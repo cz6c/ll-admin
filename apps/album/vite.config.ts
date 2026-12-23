@@ -1,4 +1,4 @@
-import { type UserConfigExport, type ConfigEnv, loadEnv } from "vite";
+import { type Plugin, type UserConfigExport, type ConfigEnv, loadEnv } from "vite";
 import { resolve } from "path";
 import { createVitePlugins } from "./build/vite";
 import { wrapperEnv } from "./build/utils";
@@ -9,6 +9,28 @@ import { optimizeDepsExclude, optimizeDepsInclude } from "./build/vite/optimize"
 const pathResolve = (dir: string) => {
   return resolve(process.cwd(), ".", dir);
 };
+
+/**
+ * ORT wasm 按需远程加载（albumOrtEnv 已显式指定 wasmPaths），但 ort.bundle.min.mjs 内
+ * `new URL("ort-wasm-simd-threaded.jsep.wasm", import.meta.url)` 会被 vite 当静态资源打进 dist（23.9MB 死重）。
+ * 这里把它替换为纯字符串，阻止打包；运行时该默认值已被 wasmPaths 覆盖，不会用到。
+ */
+function stripOrtJsepAssetUrl(): Plugin {
+  // 连同后面的 .href 一起替换，避免留下 "...wasm".href（字符串没有 href，值为 undefined）
+  const JSEP_URL =
+    /new URL\(\s*["']ort-wasm-simd-threaded\.jsep\.wasm["']\s*,\s*import\.meta\.url\s*\)(\.href)?/g;
+  return {
+    name: "strip-ort-jsep-asset-url",
+    enforce: "pre",
+    transform(code, id) {
+      if (id.includes("onnxruntime-web") && id.endsWith(".mjs") && JSEP_URL.test(code)) {
+        JSEP_URL.lastIndex = 0;
+        return code.replace(JSEP_URL, '"ort-wasm-simd-threaded.jsep.wasm"');
+      }
+      return null;
+    }
+  };
+}
 
 // https://vitejs.dev/config/
 export default ({ command, mode }: ConfigEnv): UserConfigExport => {
@@ -51,6 +73,11 @@ export default ({ command, mode }: ConfigEnv): UserConfigExport => {
     },
     clearScreen: false,
     ...(isTauri && !isBuild ? { customLogger: createCsDevLogger() } : {}),
+    // worker 子构建（new Worker(new URL(...))）不执行 plugins 里的用户 transform，
+    // 必须通过 worker.plugins 注入才能改写 ORT 内的 jsep wasm URL
+    worker: {
+      plugins: () => [stripOrtJsepAssetUrl()]
+    },
     /*  https://cn.vitejs.dev/config/server-options.html#server-proxy */
     server: {
       host: true,
@@ -73,14 +100,17 @@ export default ({ command, mode }: ConfigEnv): UserConfigExport => {
         : {})
     },
     envPrefix: ["VITE_", "TAURI_ENV_*"],
-    plugins: createVitePlugins(
-      {
-        ...viteEnv,
-        // CS/Tauri 直接读 dist 文件；.gz 仅给 Nginx，避免误配压缩产物进壳
-        VITE_USE_COMPRESS: isTauri ? false : viteEnv.VITE_USE_COMPRESS
-      },
-      isBuild
-    ),
+    plugins: [
+      stripOrtJsepAssetUrl(),
+      ...createVitePlugins(
+        {
+          ...viteEnv,
+          // CS/Tauri 直接读 dist 文件；.gz 仅给 Nginx，避免误配压缩产物进壳
+          VITE_USE_COMPRESS: isTauri ? false : viteEnv.VITE_USE_COMPRESS
+        },
+        isBuild
+      )
+    ],
     build: {
       minify: "terser",
       // 避免把 10MB+ wasm 内联成 base64；同内容由 content hash 自然去重

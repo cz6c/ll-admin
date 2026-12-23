@@ -3,7 +3,7 @@
  * 职责：scan 重入排队、album_scan invoke、进度事件写回、缩略图就绪写回 pathIndex
  * 适用：album/index.vue；年份窗口重置由调用方 onScanComplete 接线
  */
-import { invoke } from "@tauri-apps/api/core";
+import { diagError, invokeLogged as invoke } from "@/utils/diag";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ComputedRef, Ref } from "vue";
 import $feedback from "@/utils/feedback";
@@ -172,7 +172,7 @@ export function useAlbumScan(options: UseAlbumScanOptions) {
         }
       });
     } catch (e) {
-      console.error("Failed to register album event listeners:", e);
+      diagError("album.scan: failed to register event listeners: " + String(e));
     }
     return () => {
       unlistenScanProgress?.();

@@ -101,6 +101,8 @@ impl From<std::io::Error> for SidecarError {
 /// 长驻 sidecar 客户端；P0 通过内部 Mutex 保证同一时刻仅一条 in-flight 请求
 pub struct SidecarClient {
   inner: Mutex<SidecarInner>,
+  /// 进程退出后仍保留最近一段 stderr，供诊断包带走
+  last_stderr: Mutex<String>,
 }
 
 struct SidecarInner {
@@ -130,6 +132,31 @@ impl SidecarClient {
   pub fn new() -> Self {
     Self {
       inner: Mutex::new(SidecarInner { process: None }),
+      last_stderr: Mutex::new(String::new()),
+    }
+  }
+
+  /// 最近一段 sidecar stderr；进程已退出时仍返回上次缓存
+  pub fn stderr_tail(&self) -> String {
+    if let Ok(inner) = self.inner.lock() {
+      if let Some(process) = inner.process.as_ref() {
+        if let Ok(tail) = process.stderr_tail.lock() {
+          if !tail.is_empty() {
+            return tail.clone();
+          }
+        }
+      }
+    }
+    self
+      .last_stderr
+      .lock()
+      .map(|tail| tail.clone())
+      .unwrap_or_default()
+  }
+
+  fn remember_stderr(&self, tail: &str) {
+    if let Ok(mut slot) = self.last_stderr.lock() {
+      *slot = tail.to_string();
     }
   }
 
@@ -157,11 +184,18 @@ impl SidecarClient {
       if process.child.try_wait()?.is_none() {
         return Ok(());
       }
+      if let Ok(tail) = process.stderr_tail.lock() {
+        self.remember_stderr(&tail);
+      }
       inner.process = None;
     }
 
     let launch = resolve_agent_launch(app)?;
-    let mut process = spawn_sidecar(launch)?;
+    log::info!("icloud.sidecar: starting agent");
+    let mut process = spawn_sidecar(launch).map_err(|e| {
+      log::error!("icloud.sidecar: start failed: {e}");
+      e
+    })?;
     let version_event = exchange_line(
       &mut process,
       &serde_json::json!({ "cmd": "version" }),
@@ -172,6 +206,10 @@ impl SidecarClient {
       .agent
       .clone()
       .unwrap_or_else(|| "unknown".to_string());
+    log::info!(
+      "icloud.sidecar: handshake ok agent={}",
+      process.agent_version
+    );
 
     inner.process = Some(process);
     Ok(())
@@ -184,8 +222,12 @@ impl SidecarClient {
       .lock()
       .map_err(|_| SidecarError::new("sidecar_lock_poisoned", "sidecar mutex poisoned"))?;
     if let Some(mut process) = inner.process.take() {
+      if let Ok(tail) = process.stderr_tail.lock() {
+        self.remember_stderr(&tail);
+      }
       let _ = process.child.kill();
       let _ = process.child.wait();
+      log::info!("icloud.sidecar: stopped");
     }
     Ok(())
   }
@@ -456,6 +498,10 @@ fn spawn_sidecar(launch: AgentLaunch) -> Result<RunningSidecar, SidecarError> {
     std::thread::spawn(move || {
       let reader = BufReader::new(stderr);
       for line in reader.lines().map_while(Result::ok) {
+        // sidecar 的 logging / traceback 走 stderr；转入主日志才能进释放包文件
+        if !line.trim().is_empty() {
+          log::info!("icloud.sidecar: {line}");
+        }
         if let Ok(mut tail) = tail_store.lock() {
           if !tail.is_empty() {
             tail.push('\n');

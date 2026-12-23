@@ -1410,6 +1410,7 @@ pub async fn icloud_sync_start_job(
 
     try_claim_job(job_id)?;
     spawn_download_loop(app, job_id, client.clone());
+    log::info!("icloud.job: start job_id={job_id} enqueued={enqueued}");
 
     Ok::<IcloudSyncStartJobResult, String>(IcloudSyncStartJobResult { job_id })
   })
@@ -1466,6 +1467,7 @@ pub async fn icloud_sync_resume_job(
     }
     reset_failed_to_pending(&conn, job_id)?;
     spawn_download_loop(app, job_id, client.clone());
+    log::info!("icloud.job: resume job_id={job_id}");
     Ok::<(), String>(())
   })
   .await
@@ -1499,9 +1501,11 @@ pub async fn icloud_sync_pause_job(app: AppHandle, job_id: i64) -> Result<(), St
 
     if runner.active_job_id == Some(job_id) {
       runner.pause_requested.store(true, Ordering::SeqCst);
+      log::info!("icloud.job: pause requested job_id={job_id}");
       Ok::<(), String>(())
     } else {
       set_job_status(&app, &conn, job_id, JobStatus::PausedUser)?;
+      log::info!("icloud.job: paused job_id={job_id}");
       Ok::<(), String>(())
     }
   })
@@ -1657,6 +1661,7 @@ pub async fn icloud_sync_refresh_catalog(
     emit_task_status(&app, &conn, job_id);
 
     try_claim_job(job_id)?;
+    log::info!("icloud.job: catalog refresh start job_id={job_id}");
     let include_hidden = settings.sync_hidden_album;
     let include_shared_library = settings.sync_shared_library;
     let output_dir = resolve_output_dir(&app)?;

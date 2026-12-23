@@ -4,6 +4,7 @@ import { message, notification } from "ant-design-vue";
 import { productConfig } from "@/config";
 import { getLicenseState } from "@/api/license";
 import { isTauri } from "@/utils/tauri";
+import { diagError, diagInfo } from "@/utils/diag";
 
 const ACTIVATE_PATH = "/license/activate";
 
@@ -32,7 +33,7 @@ function setupCommonGuard(router: Router) {
       message.destroy();
       notification.destroy();
     } catch (error) {
-      console.log("message guard error:" + error);
+      diagError("ui message guard error: " + String(error));
     }
 
     // 桌面端：启动校验未通过则只允许进激活页
@@ -46,7 +47,7 @@ function setupCommonGuard(router: Router) {
           return "/album/icloud";
         }
       } catch (error) {
-        console.log("license guard error:" + error);
+        diagError("license guard error: " + String(error));
         if (to.path !== ACTIVATE_PATH) return ACTIVATE_PATH;
       }
     }
@@ -57,6 +58,7 @@ function setupCommonGuard(router: Router) {
   router.afterEach(async to => {
     nProgress.done();
     loadedPaths.add(to.path);
+    diagInfo(`ui route=${to.path}`);
     return true;
   });
 }

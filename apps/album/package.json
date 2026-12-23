@@ -37,6 +37,7 @@
     "@llcz/common": "^1.0.6",
     "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-dialog": "^2.7.2",
+    "@tauri-apps/plugin-log": "^2.10.2",
     "@tauri-apps/plugin-notification": "^2.3.3",
     "@vueuse/core": "^13.5.0",
     "ant-design-vue": "^4.2.6",

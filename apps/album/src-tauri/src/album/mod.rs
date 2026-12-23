@@ -88,6 +88,11 @@ pub async fn album_save_settings(
       .map(|old| old.root_dir != settings.root_dir)
       .unwrap_or(false);
     settings::save_settings(&app, &settings)?;
+    if root_changed {
+      log::info!("album.scan: root dir changed");
+    } else {
+      log::info!("album.scan: settings saved");
+    }
     Ok::<bool, String>(root_changed)
   })
   .await
@@ -106,6 +111,7 @@ pub async fn album_save_settings(
 #[tauri::command]
 pub async fn album_cancel_scan(state: State<'_, Mutex<AlbumState>>) -> Result<(), String> {
   state.lock().map_err(|e| format!("锁失败: {e}"))?.cancel.cancel();
+  log::info!("album.scan: cancel requested");
   Ok(())
 }
 
@@ -120,6 +126,7 @@ pub async fn album_scan(
 ) -> Result<Vec<MediaGroup>, String> {
   let album_data_dir = album_dir(&app)?;
   let force = force.unwrap_or(false);
+  log::info!("album.scan: start force={force}");
 
   let (dirty_flag, root_changed) = {
     let guard = state.lock().map_err(|e| format!("锁失败: {e}"))?;
@@ -236,6 +243,7 @@ pub async fn album_scan(
       Err(e) => {
         // 失败回滚 dirty，避免下次误走 cache_hit 读旧库
         dirty_flag.store(true, Ordering::SeqCst);
+        log::error!("album.scan: discover failed: {e}");
         return Err(e);
       }
     }
@@ -302,6 +310,11 @@ pub async fn album_scan(
     thumb_pending.extend(seed);
   }
 
+  let file_count: usize = groups.iter().map(|g| g.files.len()).sum();
+  log::info!(
+    "album.scan: listed groups={} files={file_count} full_discover={need_full_discover}",
+    groups.len()
+  );
   Ok(groups)
 }
 
@@ -403,6 +416,7 @@ pub async fn album_delete_local(
       guard.dirty.store(true, Ordering::SeqCst);
     }
   }
+  log::info!("album.scan: deleted local count={deleted}");
   Ok(deleted)
 }
 
@@ -725,7 +739,10 @@ pub async fn album_open_dir(app: AppHandle, rel_path: String) -> Result<(), Stri
   app
     .opener()
     .open_path(target.to_string_lossy().as_ref(), None::<&str>)
-    .map_err(|e| format!("打开目录失败: {e}"))
+    .map_err(|e| {
+      log::error!("album.scan: open dir failed: {e}");
+      format!("打开目录失败: {e}")
+    })
 }
 
 /// 将绝对文件路径校验为相册根下的规范路径；拒绝越界与目录

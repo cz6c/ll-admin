@@ -5,6 +5,7 @@
 mod album;
 mod api_base;
 mod app_settings;
+mod diag;
 mod icloud_sync;
 mod license;
 mod qzone_legacy;
@@ -18,6 +19,26 @@ use tauri::{
   tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
   Emitter, Manager,
 };
+
+/// debug / release 都写 `app_log_dir`；debug 额外打控制台。单文件约 2MB，合计保留 5 份。
+fn build_log_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+  use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
+
+  let mut targets = vec![Target::new(TargetKind::LogDir {
+    file_name: Some("icloudsync".into()),
+  })];
+  if cfg!(debug_assertions) {
+    targets.insert(0, Target::new(TargetKind::Stdout));
+  }
+
+  tauri_plugin_log::Builder::new()
+    .level(log::LevelFilter::Info)
+    .max_file_size(diag::LOG_MAX_FILE_SIZE)
+    .rotation_strategy(RotationStrategy::KeepSome(diag::LOG_KEEP_FILES))
+    .timezone_strategy(TimezoneStrategy::UseLocal)
+    .targets(targets)
+    .build()
+}
 
 fn focus_main(app: &tauri::AppHandle) {
   if let Some(w) = app.get_webview_window("main") {
@@ -40,6 +61,7 @@ pub fn run() {
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
       focus_main(app);
     }))
+    .plugin(build_log_plugin())
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_notification::init())
@@ -60,6 +82,8 @@ pub fn run() {
       license::license_activate,
       license::license_save_token,
       license::license_clear_token,
+      diag::diag_export,
+      diag::diag_open_log_dir,
       album::album_get_settings,
       album::album_save_settings,
       album::album_scan,
@@ -104,13 +128,10 @@ pub fn run() {
       sync_float::sync_float_popup_menu,
     ])
     .setup(|app| {
-      if cfg!(debug_assertions) {
-        app.handle().plugin(
-          tauri_plugin_log::Builder::default()
-            .level(log::LevelFilter::Info)
-            .build(),
-        )?;
-      }
+      log::info!(
+        "app start version={}",
+        app.package_info().version
+      );
 
       let handle = app.handle();
 

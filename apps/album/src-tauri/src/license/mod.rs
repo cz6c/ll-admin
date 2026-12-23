@@ -24,6 +24,26 @@ const OFFLINE_GRACE_SECS: i64 = 14 * 24 * 3600;
 /// 本进程内启动校验结果，避免路由守卫每次跳转都打授权服务
 static VERIFY_CACHE: Mutex<Option<LicenseState>> = Mutex::new(None);
 
+/// 诊断包用授权概况：不触发联网校验，也不带 token 明文
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LicenseDiagSnapshot {
+  /// 有进程缓存时给出是否放行；尚未校验过则为空
+  pub activated: Option<bool>,
+  /// 本机机器码，便于对照激活记录
+  pub machine_id: String,
+  /// 下发码尾号；无 token 时为空
+  pub token_tail: String,
+  /// 本地是否仍留有下发码文件
+  pub has_token: bool,
+  /// 不能进入业务页时的说明；可进入或尚未校验时为空
+  pub block_reason: String,
+  /// 功能档位：standard / developer
+  pub tier: String,
+  /// 上次服务端校验成功的 Unix 秒
+  pub last_verified_at: Option<i64>,
+}
+
 /// 授权本地状态（给前端激活页 / 路由守卫）
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -365,15 +385,58 @@ fn offline_state(machine_id: String, token: &str, meta: &LicenseMeta) -> License
   }
 }
 
+/// 诊断导出用：优先进程缓存，否则只读本机 token/meta，不打授权服务
+pub fn snapshot_for_diag(app: &AppHandle) -> LicenseDiagSnapshot {
+  if let Ok(cache) = VERIFY_CACHE.lock() {
+    if let Some(cached) = cache.as_ref() {
+      let meta = read_meta(app);
+      return LicenseDiagSnapshot {
+        activated: Some(cached.activated),
+        machine_id: cached.machine_id.clone(),
+        token_tail: cached.token_tail.clone(),
+        has_token: cached.has_token,
+        block_reason: cached.block_reason.clone(),
+        tier: cached.tier.clone(),
+        last_verified_at: meta.last_verified_at,
+      };
+    }
+  }
+
+  let machine_id = collect_machine_id();
+  let meta = read_meta(app);
+  match read_token(app) {
+    Ok(Some(token)) => LicenseDiagSnapshot {
+      activated: None,
+      machine_id,
+      token_tail: token_tail_of(&token),
+      has_token: true,
+      block_reason: String::new(),
+      tier: normalize_tier(Some(meta.tier.as_str())),
+      last_verified_at: meta.last_verified_at,
+    },
+    _ => LicenseDiagSnapshot {
+      activated: Some(false),
+      machine_id,
+      token_tail: String::new(),
+      has_token: false,
+      block_reason: String::new(),
+      tier: "standard".into(),
+      last_verified_at: meta.last_verified_at,
+    },
+  }
+}
+
 fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
   if let Ok(cache) = VERIFY_CACHE.lock() {
     if let Some(cached) = cache.as_ref() {
+      log::debug!("license: get_state cache hit activated={}", cached.activated);
       return Ok(cached.clone());
     }
   }
 
   let machine_id = collect_machine_id();
   let Some(token) = read_token(app)? else {
+    log::info!("license: get_state no local token");
     return Ok(remember_verify_cache(LicenseState {
       activated: false,
       machine_id,
@@ -392,6 +455,7 @@ fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
       meta.tier = tier;
       meta.last_verified_at = Some(now_unix());
       write_meta(app, &meta)?;
+      log::info!("license: verify ok");
       Ok(remember_verify_cache(LicenseState {
         activated: true,
         machine_id,
@@ -404,6 +468,7 @@ fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
     }
     VerifyOutcome::Rejected { message } => {
       // 服务端明确拒绝：清本地凭证，避免重置/吊销后继续用旧 token
+      log::warn!("license: verify rejected: {message}");
       let _ = fs::remove_file(token_path(app)?);
       clear_meta(app);
       Ok(remember_verify_cache(LicenseState {
@@ -417,7 +482,10 @@ fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
       }))
     }
     // 断网结果不进进程缓存，联网后下一次读状态即可重新校验
-    VerifyOutcome::Unreachable => Ok(offline_state(machine_id, &token, &meta)),
+    VerifyOutcome::Unreachable => {
+      log::warn!("license: verify unreachable, fallback offline grace");
+      Ok(offline_state(machine_id, &token, &meta))
+    }
   }
 }
 
@@ -427,6 +495,7 @@ fn activate_and_store(app: &AppHandle, code: &str) -> Result<String, String> {
   if code.is_empty() {
     return Err("请输入激活码".into());
   }
+  log::info!("license: activate start");
   let machine_id = collect_machine_id();
   let url = format!("{}/license/activate", crate::api_base::api_base()?);
   let client = reqwest::blocking::Client::builder()
@@ -438,7 +507,10 @@ fn activate_and_store(app: &AppHandle, code: &str) -> Result<String, String> {
     .post(&url)
     .json(&serde_json::json!({ "code": code, "machineId": machine_id }))
     .send()
-    .map_err(|e| format!("激活服务不可用: {e}"))?;
+    .map_err(|e| {
+      log::warn!("license: activate unreachable: {e}");
+      format!("激活服务不可用: {e}")
+    })?;
 
   let status = response.status();
   let body: LicenseApiBody = response
@@ -446,7 +518,9 @@ fn activate_and_store(app: &AppHandle, code: &str) -> Result<String, String> {
     .map_err(|e| format!("激活响应无法解析（HTTP {status}）: {e}"))?;
 
   if body.code != 200 {
-    return Err(body.msg.unwrap_or_else(|| format!("激活失败（{}）", body.code)));
+    let err = body.msg.unwrap_or_else(|| format!("激活失败（{}）", body.code));
+    log::warn!("license: activate failed code={}: {err}", body.code);
+    return Err(err);
   }
   let data = body.data.ok_or_else(|| "激活成功但未返回数据".to_string())?;
   let token = data
@@ -465,6 +539,7 @@ fn activate_and_store(app: &AppHandle, code: &str) -> Result<String, String> {
     },
   )?;
   invalidate_verify_cache();
+  log::info!("license: activate ok");
   Ok(token)
 }
 
@@ -492,6 +567,7 @@ pub async fn license_save_token(app: AppHandle, token: String) -> Result<(), Str
     }
     write_token(&app, t)?;
     invalidate_verify_cache();
+    log::info!("license: token saved");
     Ok(())
   })
   .await
@@ -507,6 +583,7 @@ pub async fn license_clear_token(app: AppHandle) -> Result<(), String> {
     }
     clear_meta(&app);
     invalidate_verify_cache();
+    log::info!("license: token cleared");
     Ok(())
   })
   .await

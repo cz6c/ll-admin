@@ -119,3 +119,12 @@ pub fn remove(job_id: i64) -> Result<(), String> {
     map.remove(&job_id);
   })
 }
+
+/// 诊断快照：当前进程内全部任务（含已结束行）；调用方负责脱敏 Apple ID
+pub fn list_all() -> Result<Vec<JobRow>, String> {
+  with_jobs(|map| {
+    let mut rows: Vec<JobRow> = map.values().cloned().collect();
+    rows.sort_by_key(|job| job.id);
+    rows
+  })
+}

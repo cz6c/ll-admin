@@ -13,6 +13,7 @@ import { deleteAlbumLocal, getAlbumSettings, revealAlbumInExplorer, saveAlbumSet
 import { getLicenseState, isDeveloperLicense } from "@/api/license";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
+import { diagError } from "@/utils/diag";
 import AlbumThumbCard from "./components/AlbumThumbCard.vue";
 import AlbumFileBrowser from "./components/AlbumFileBrowser.vue";
 import AlbumListHeader from "./components/AlbumListHeader.vue";
@@ -221,7 +222,7 @@ async function loadSettings() {
     const settings = await getAlbumSettings();
     rootDir.value = settings.rootDir || "";
   } catch (e) {
-    console.error("Failed to load album settings:", e);
+    diagError("album.scan: failed to load settings: " + String(e));
   }
 }
 

@@ -2,7 +2,7 @@
  * 本地相册 Tauri 命令封装
  * 职责：相册设置读写，以及扫描之外的按需能力（HEVC 播放代理、重复检测等）
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invokeLogged as invoke } from "@/utils/diag";
 import type { DuplicateGroup, MediaFile } from "@/views/album/types";
 
 /** `album/settings.json` 相册本地设置 */

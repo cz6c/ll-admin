@@ -11,13 +11,13 @@ mod catalog_diff;
 pub mod cloud_assets;
 pub mod cloud_delete;
 mod db;
-mod job_mem;
+pub(crate) mod job_mem;
 mod keyring_store;
 pub(crate) mod media_protocol;
 pub(crate) mod naming;
 pub mod queue;
-mod settings;
-mod sidecar;
+pub(crate) mod settings;
+pub(crate) mod sidecar;
 mod task;
 pub(crate) mod types;
 
@@ -420,6 +420,7 @@ pub async fn icloud_sync_logout(
       let settings = load_settings(&app)?;
       clear_session_for_apple_id(&app, &settings.apple_id)?;
     }
+    log::info!("icloud.auth: logout");
     Ok(())
   })
   .await
@@ -448,6 +449,10 @@ pub async fn icloud_sync_login(
     if password.is_empty() {
       return Err("请先填写 Apple ID 密码".to_string());
     }
+    log::info!(
+      "icloud.auth: login start apple_id={}",
+      crate::diag::mask_apple_id(&apple_id)
+    );
 
     if session_has_files_for_apple_id(&app, &apple_id)? {
       match run_auth_probe(&app, client.as_ref())? {
@@ -492,7 +497,9 @@ pub async fn icloud_sync_login(
       )
       .map_err(|e| e.to_string())?;
 
-    map_login_event(event)
+    let result = map_login_event(event)?;
+    log::info!("icloud.auth: login result status={}", result.status);
+    Ok(result)
   })
   .await
   .map_err(|e| format!("任务失败: {e}"))?
@@ -511,6 +518,7 @@ pub async fn icloud_sync_submit_2fa(
   tokio::task::spawn_blocking(move || -> Result<IcloudSyncLoginResult, String> {
     client.ensure_started(&app).map_err(|e| e.to_string())?;
 
+    log::info!("icloud.auth: submit 2fa");
     let event = client
       .request(
         &app,
@@ -519,9 +527,14 @@ pub async fn icloud_sync_submit_2fa(
           "code": code,
         }),
       )
-      .map_err(|e| e.to_string())?;
+      .map_err(|e| {
+        log::warn!("icloud.auth: submit 2fa failed: {e}");
+        e.to_string()
+      })?;
 
-    map_login_event(event)
+    let result = map_login_event(event)?;
+    log::info!("icloud.auth: 2fa result status={}", result.status);
+    Ok(result)
   })
   .await
   .map_err(|e| format!("任务失败: {e}"))?
@@ -537,6 +550,7 @@ pub async fn icloud_sync_resend_2fa(
   tokio::task::spawn_blocking(move || -> Result<IcloudSyncLoginResult, String> {
     client.ensure_started(&app).map_err(|e| e.to_string())?;
 
+    log::info!("icloud.auth: resend 2fa");
     let event = client
       .request(
         &app,
@@ -544,7 +558,10 @@ pub async fn icloud_sync_resend_2fa(
           "cmd": "auth_2fa_resend",
         }),
       )
-      .map_err(|e| e.to_string())?;
+      .map_err(|e| {
+        log::warn!("icloud.auth: resend 2fa failed: {e}");
+        e.to_string()
+      })?;
 
     map_login_event(event)
   })

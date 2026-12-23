@@ -27,6 +27,8 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 chrono = { version = "0.4", features = ["serde", "clock"] }
+# 诊断包只需 deflate；关掉默认压缩算法以免把安装包重新做大
+zip = { version = "2", default-features = false, features = ["deflate"] }
 # keyring 3 必须显式开平台 feature，否则无凭据后端（保存像成功、切页再读又未配置）
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 walkdir = "2"

@@ -1,18 +1,20 @@
 <!--
   应用设置全局弹窗
-  职责：开机自启、关闭到托盘、相册根目录与备份源落盘路径
-  主流程：打开 → 拉取 → 编辑 → 保存 → 关闭
+  职责：开机自启、关闭到托盘、相册根目录、备份源落盘路径，以及诊断包导出
+  主流程：打开 → 拉取 → 编辑 → 保存 → 关闭；诊断区独立于保存
   根路径变更：保存前二次确认；确认后写入、关弹窗并强刷，避免旧扫描结果残留
 -->
 <script setup lang="ts">
-import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { getAppSettings, saveAppSettings, type AppSettings } from "@/api/appSettings";
 import { type AlbumSettings, getAlbumSettings } from "@/api/album";
 import { formatIcloudSyncError, getIcloudSyncSettings, saveIcloudSyncSettings } from "@/api/icloudSync";
+import { exportDiagPackage, openDiagLogDir } from "@/api/diag";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
+import { diagError, invokeLogged as invoke } from "@/utils/diag";
 import $feedback from "@/utils/feedback";
+import dayjs from "dayjs";
 
 defineOptions({ name: "SettingsModal" });
 
@@ -35,6 +37,8 @@ const syncHiddenAlbum = ref(false);
 const syncSharedLibrary = ref(false);
 /** 共享图库仅下载本人贡献（依赖 catalog 带回 contributed_by） */
 const syncSharedOnlyOwnContributions = ref(false);
+/** 导出诊断包 / 打开日志目录进行中，避免连点 */
+const diagBusy = ref(false);
 async function load() {
   if (!isTauri()) return;
   loading.value = true;
@@ -58,7 +62,7 @@ async function loadAlbumSettings() {
     syncSharedLibrary.value = icloudSettings.syncSharedLibrary === true;
     syncSharedOnlyOwnContributions.value = icloudSettings.syncSharedOnlyOwnContributions === true;
   } catch (e) {
-    console.error("Failed to load album settings:", e);
+    diagError("ui settings: failed to load album settings: " + String(e));
     if (isTauri()) {
       $feedback.message.error(formatIcloudSyncError(e));
     }
@@ -166,7 +170,45 @@ async function browseRootDir() {
       rootDir.value = selected;
     }
   } catch (e) {
-    console.error("Dialog error:", e);
+    diagError("ui settings: root dir dialog failed: " + String(e));
+  }
+}
+
+/**
+ * 设置页导出脱敏诊断包；路径由系统保存对话框选择
+ * @note 文件名时间戳用 day.js，与全仓日期约定一致
+ */
+async function onExportDiag() {
+  if (!isTauri() || diagBusy.value) return;
+  diagBusy.value = true;
+  try {
+    const dest = await save({
+      title: "导出诊断包",
+      defaultPath: `icloudsync-diag-${dayjs().format("YYYYMMDD-HHmmss")}.zip`,
+      filters: [{ name: "Zip", extensions: ["zip"] }]
+    });
+    if (!dest) return;
+    await exportDiagPackage(dest);
+    $feedback.message.success("诊断包已导出");
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    $feedback.message.error(msg || "导出诊断包失败");
+  } finally {
+    diagBusy.value = false;
+  }
+}
+
+/** 打开本机日志目录，便于用户自行打包或核对 */
+async function onOpenLogDir() {
+  if (!isTauri() || diagBusy.value) return;
+  diagBusy.value = true;
+  try {
+    await openDiagLogDir();
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    $feedback.message.error(msg || "打开日志目录失败");
+  } finally {
+    diagBusy.value = false;
   }
 }
 
@@ -243,6 +285,22 @@ watch(visible, open => {
                 </a-form-item>
               </template>
             </a-form>
+          </a-card>
+
+          <a-card v-if="isTauri()" class="section-card" :bordered="true">
+            <template #title>
+              <div class="flex flex-wrap items-center justify-between gap-16px text-14px font-600">
+                <span>诊断</span>
+                <span class="text-12px font-400 text-[var(--color-text-tertiary)]">出问题时导出本机日志发给技术支持</span>
+              </div>
+            </template>
+            <p class="mt-0 mb-16px text-12px leading-normal text-[var(--color-text-tertiary)]">
+              诊断包包含运行日志、授权概况和 iCloud 登录诊断，不含密码、验证码、下发码和照片原文件。
+            </p>
+            <a-space>
+              <a-button :loading="diagBusy" @click="onExportDiag">导出诊断包</a-button>
+              <a-button :disabled="diagBusy" @click="onOpenLogDir">打开日志目录</a-button>
+            </a-space>
           </a-card>
         </div>
       </div>

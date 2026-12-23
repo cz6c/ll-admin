@@ -15,6 +15,7 @@ iCloud Sync sidecar agent skeleton (line-JSON over stdin/stdout).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import threading
@@ -54,6 +55,9 @@ import icloudAuth as ipd_auth
 import ipdPhotos as ipd_photos
 
 CATALOG_VIEWS = {"library", "recents"}
+
+# 宿主把 stderr 每一行转入主日志；此处只打命令名与结果，不写密码/验证码
+_LOG = logging.getLogger("icloud.agent")
 
 MOCK_SHARED_CATALOG_ITEMS: list[dict[str, Any]] = [
     {
@@ -2633,6 +2637,8 @@ def _handle_vendor_probe(_cmd: dict[str, Any]) -> dict[str, Any]:
 def _dispatch(cmd: dict[str, Any]) -> dict[str, Any]:
     """按 cmd 路由到对应处理器。"""
     name = str(cmd.get("cmd", "")).strip()
+    if name and name != "version":
+        _LOG.info("cmd=%s", name)
     if name == "version":
         return version_event()
     if name == "vendor_probe":
@@ -2676,7 +2682,16 @@ def run() -> int:
         try:
             cmd = _read_cmd(line)
             event = _dispatch(cmd)
+            event_type = str(event.get("type") or "")
+            if event_type == "error":
+                _LOG.error(
+                    "cmd=%s code=%s message=%s",
+                    event.get("cmd") or cmd.get("cmd"),
+                    event.get("code"),
+                    str(event.get("message") or "")[:300],
+                )
         except Exception as exc:  # noqa: BLE001
+            _LOG.exception("dispatch failed: %s", str(exc)[:300])
             event = error_event("unknown", _map_exception(exc), str(exc)[:500])
         try:
             _write_event(event)
@@ -2690,6 +2705,16 @@ def run() -> int:
     return 0
 
 
+def _configure_logging() -> None:
+    """把 sidecar 运行日志打到 stderr，供宿主转入主日志文件。"""
+    logging.basicConfig(
+        stream=sys.stderr,
+        level=logging.INFO,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
+
+
 if __name__ == "__main__":
     _configure_stdio_utf8()
+    _configure_logging()
     raise SystemExit(run())

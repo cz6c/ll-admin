@@ -15,7 +15,7 @@ import {
   type IcloudSyncProgressPayload
 } from "@/api/icloudSync";
 import { isTauri } from "@/utils/tauri";
-import { invoke } from "@tauri-apps/api/core";
+import { invokeLogged as invoke } from "@/utils/diag";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emitTo, listen } from "@tauri-apps/api/event";
 

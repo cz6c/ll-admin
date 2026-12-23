@@ -4,7 +4,7 @@
  * 适用：首启激活页 / 路由守卫 / 开发者入口显隐
  * @note 激活与校验 HTTP 不走 WebView fetch，避免 CORS/CSP/COEP
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invokeLogged as invoke } from "@/utils/diag";
 
 /** 功能档位：普通买断 / 开发者隐藏入口 */
 export type LicenseTier = "standard" | "developer";

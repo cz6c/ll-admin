@@ -4,7 +4,7 @@
  * 适用：顶栏应用设置页
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invokeLogged as invoke } from "@/utils/diag";
 
 /** 应用级本机配置 */
 export interface AppSettings {

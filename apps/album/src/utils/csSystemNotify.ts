@@ -11,6 +11,7 @@
 
 import { message } from "ant-design-vue";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
+import { diagWarn } from "@/utils/diag";
 
 export type CsNotifyChannel = "os" | "msg" | "inline";
 
@@ -72,7 +73,7 @@ export async function notifyCsSystem(payload: CsNotifyPayload): Promise<void> {
       body: payload.body
     });
   } catch (e) {
-    console.warn("cs system notify failed:", e);
+    diagWarn("ui system notify failed: " + String(e));
   }
 }
 

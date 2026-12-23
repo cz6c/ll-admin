@@ -4,7 +4,7 @@
  * 适用：相册内 iCloud 同步页与设置（仅 CS）
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invokeLogged as invoke } from "@/utils/diag";
 import { getAlbumRootDir } from "@/api/album";
 
 /** 同步任务视图：Library 与 Recents 互斥 */

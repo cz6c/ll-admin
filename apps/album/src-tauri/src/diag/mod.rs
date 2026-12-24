@@ -1,6 +1,6 @@
-//! 本机诊断日志导出
-//! 职责：收集脱敏后的 meta / snapshot / 轮转日志 / iCloud 登录诊断 / sidecar stderr，打成 zip
-//! 适用：设置页「导出诊断包」「打开日志目录」；不上传服务器
+//! 本机诊断日志
+//! 职责：前端经 diag_write 落盘；收集脱敏后的 meta / snapshot / 轮转日志 / iCloud 登录诊断 / sidecar stderr，打成 zip
+//! 适用：前端 diagInfo/diagWarn/diagError、设置页「导出诊断包」「打开日志目录」；不上传服务器
 //! @note 禁止打入 license.token、密码、验证码、session、照片原文件、media.db 全库
 
 use std::fs::{self, File};
@@ -266,6 +266,22 @@ pub async fn diag_export(
     .map_err(|e| format!("后台任务失败: {e}"))??;
   log::info!("diag: exported package");
   Ok(dest)
+}
+
+/// 前端诊断单条上限；超长多半是误把整段响应打进来，截断以免撑爆轮转文件
+const DIAG_WRITE_MAX_CHARS: usize = 2000;
+
+/// 前端诊断写入本机日志
+/// 职责：替代 `@tauri-apps/plugin-log` 的前端入口，由 Rust 的 `log` 宏统一落盘
+/// @note 不依赖 npm 日志插件，避免插件前后端次版本必须对齐；未知 level 按 info 记
+#[tauri::command]
+pub async fn diag_write(level: String, message: String) {
+  let text: String = message.chars().take(DIAG_WRITE_MAX_CHARS).collect();
+  match level.as_str() {
+    "warn" => log::warn!("{text}"),
+    "error" => log::error!("{text}"),
+    _ => log::info!("{text}"),
+  }
 }
 
 /// 用系统文件管理器打开本机日志目录（目录不存在则先创建）

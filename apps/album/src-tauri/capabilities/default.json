@@ -22,7 +22,6 @@
     "core:window:allow-set-position",
     "opener:default",
     "dialog:default",
-    "log:default",
     "notification:default",
     "autostart:default"
   ]

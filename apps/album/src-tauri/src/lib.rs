@@ -83,6 +83,7 @@ pub fn run() {
       license::license_save_token,
       license::license_clear_token,
       diag::diag_export,
+      diag::diag_write,
       diag::diag_open_log_dir,
       album::album_get_settings,
       album::album_save_settings,

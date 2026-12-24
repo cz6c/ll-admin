@@ -1,11 +1,11 @@
 /**
  * 桌面端诊断日志入口
- * 职责：把前端关键事件写入 tauri-plugin-log 落盘文件；浏览器预览时回退 console
+ * 职责：把前端关键事件经 diag_write 交给 Rust 落盘；浏览器预览时回退 console
  * 适用：路由、invoke 失败、未捕获异常、设置页导出诊断包
  * @note 业务页不要直接 console；invoke 参数可能含密码，失败日志只记命令名
+ * @note 写日志本身用 invoke 而非 invokeLogged，避免失败时递归再记一条
  */
 import { invoke } from "@tauri-apps/api/core";
-import { error as logError, info as logInfo, warn as logWarn } from "@tauri-apps/plugin-log";
 import { isTauri } from "@/utils/tauri";
 
 function formatUnknown(err: unknown): string {
@@ -20,8 +20,7 @@ function write(level: "info" | "warn" | "error", message: string) {
     else console.info(message);
     return;
   }
-  const send = level === "error" ? logError : level === "warn" ? logWarn : logInfo;
-  void send(message).catch(() => {
+  void invoke("diag_write", { level, message }).catch(() => {
     if (level === "error") console.error(message);
     else if (level === "warn") console.warn(message);
     else console.info(message);

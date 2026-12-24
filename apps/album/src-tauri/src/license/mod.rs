@@ -2,7 +2,7 @@
 //! 职责：机器码采集、向授权服务激活/校验、license.token 与校验元数据读写
 //! 适用：云相册备份助手一机一码
 //! @note 激活与校验 HTTP 走 Rust reqwest，避开 WebView fetch 的 CORS/CSP/COEP
-//! @note 每次进程启动校验一次；断网时 14 天宽限，升级后首次无校验记录且断网则放行
+//! @note 每次进程启动校验一次，结果含断网宽限写入进程缓存；切页复用缓存。断网时 14 天宽限，升级后首次无校验记录且断网则放行
 
 use std::fs;
 use std::path::PathBuf;
@@ -159,7 +159,7 @@ fn now_unix() -> i64 {
 
 
 /// 悬浮进度球创建前判断是否已激活
-/// @note 缓存为空不一定是未激活：断网宽限的结果不写进程缓存，此时按本地凭证与宽限规则判断，不发网络请求
+/// @note 缓存为空只发生在本进程尚未读过授权状态时；此时按本地凭证与宽限规则判断，不发网络请求
 pub fn is_activated_for_float(app: &AppHandle) -> bool {
   if let Ok(cache) = VERIFY_CACHE.lock() {
     if let Some(cached) = cache.as_ref() {
@@ -426,11 +426,15 @@ pub fn snapshot_for_diag(app: &AppHandle) -> LicenseDiagSnapshot {
   }
 }
 
-fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
-  if let Ok(cache) = VERIFY_CACHE.lock() {
-    if let Some(cached) = cache.as_ref() {
-      log::debug!("license: get_state cache hit activated={}", cached.activated);
-      return Ok(cached.clone());
+/// 读取本机授权状态
+/// @param force true 时跳过进程缓存并重新向授权服务校验（激活页「重新校验授权」）
+fn resolve_state(app: &AppHandle, force: bool) -> Result<LicenseState, String> {
+  if !force {
+    if let Ok(cache) = VERIFY_CACHE.lock() {
+      if let Some(cached) = cache.as_ref() {
+        log::debug!("license: get_state cache hit activated={}", cached.activated);
+        return Ok(cached.clone());
+      }
     }
   }
 
@@ -481,10 +485,11 @@ fn resolve_state(app: &AppHandle) -> Result<LicenseState, String> {
       tier: "standard".into(),
       }))
     }
-    // 断网结果不进进程缓存，联网后下一次读状态即可重新校验
+    // 断网宽限也写入进程缓存：切页只读内存，避免每次跳转都等授权超时
+    // 联网后的重新确认留给下次启动，或激活页强制校验
     VerifyOutcome::Unreachable => {
       log::warn!("license: verify unreachable, fallback offline grace");
-      Ok(offline_state(machine_id, &token, &meta))
+      Ok(remember_verify_cache(offline_state(machine_id, &token, &meta)))
     }
   }
 }
@@ -543,9 +548,12 @@ fn activate_and_store(app: &AppHandle, code: &str) -> Result<String, String> {
   Ok(token)
 }
 
+/// 读取本机授权状态
+/// @param force 缺省 false：命中进程缓存则不联网；true 时跳过缓存重新校验
 #[tauri::command]
-pub async fn license_get_state(app: AppHandle) -> Result<LicenseState, String> {
-  tokio::task::spawn_blocking(move || resolve_state(&app))
+pub async fn license_get_state(app: AppHandle, force: Option<bool>) -> Result<LicenseState, String> {
+  let force = force.unwrap_or(false);
+  tokio::task::spawn_blocking(move || resolve_state(&app, force))
     .await
     .map_err(|e| format!("后台任务失败: {e}"))?
 }

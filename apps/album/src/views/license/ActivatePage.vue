@@ -29,9 +29,12 @@ const rules = reactive({
   code: [{ required: true, message: "请输入激活码", trigger: "blur" as const }]
 });
 
-/** 读取授权状态；已通过则进相册，否则展示机器码与拦截原因 */
-async function loadLicenseState() {
-  const state = await getLicenseState();
+/**
+ * 读取授权状态；已通过则进相册，否则展示机器码与拦截原因
+ * @param force true 时跳过进程缓存，供联网后手动重试
+ */
+async function loadLicenseState(force = false) {
+  const state = await getLicenseState(force);
   if (state.activated) {
     await router.replace("/album/icloud");
     return;
@@ -56,11 +59,11 @@ onMounted(async () => {
   }
 });
 
-/** 宽限过期或启动校验失败后，联网再读一次状态 */
+/** 宽限过期或启动校验失败后，跳过缓存再向授权服务校验一次 */
 async function onRetryVerify() {
   loading.value = true;
   try {
-    await loadLicenseState();
+    await loadLicenseState(true);
   } catch (e) {
     $feedback.message.error(e instanceof Error ? e.message : String(e) || "授权校验失败");
   } finally {

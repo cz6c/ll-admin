@@ -27,10 +27,11 @@ export type LicenseState = {
 
 /**
  * 读取本机授权状态（含启动校验 / 离线宽限）
- * @note 同一进程内会复用首次校验结果
+ * @param force true 时跳过进程缓存并重新向授权服务校验
+ * @note 同一进程内默认复用首次校验结果，含断网宽限；切页守卫走默认路径
  */
-export function getLicenseState() {
-  return invoke<LicenseState>("license_get_state");
+export function getLicenseState(force = false) {
+  return invoke<LicenseState>("license_get_state", { force });
 }
 
 /** 落盘服务端下发的唯一码 */

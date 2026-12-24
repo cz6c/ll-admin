@@ -75,5 +75,5 @@ $ pnpm run migration:revert:prod
 
 - **全新环境**：导入 `db/init.sql` 一次性初始化。
 - **已有环境**：只跑 `migration:run` / `migration:run:prod`，禁止用 init 覆盖冲库。
-- **新增 migration 后**：必须把「迁移终态」同步进 `init.sql`（最终表结构，不含中间临时表），否则下次空库只导 init 会缺列/缺表。
-- 细则见 Cursor 规则 `.cursor/rules/nestjs-server.mdc`「库表部署约定」。
+- **Entity 或表结构一改**：必须同步 `init.sql` 终态，不能等 migration 生成后再补。
+- 细则与交付硬门禁见 `.cursor/rules/nestjs-server.mdc`「库表部署约定」。

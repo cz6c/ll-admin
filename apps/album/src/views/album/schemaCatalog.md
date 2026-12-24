@@ -1,8 +1,8 @@
 # 相册相关 SQLite 表目录
 
-> **职责：** 陈列 `media.db` / `state.db` 各表作用（给人与可视化工具对照用）。  
-> **不合并：** 两库职责分离，见下文边界。  
-> **对齐：** 2026-11-27（移除 `catalog_observations`；共享诊断字段并入 `assets`）  
+> **职责：** 陈列 `app.db` / `media.db` / `state.db` 各表作用（给人与可视化工具对照用）。  
+> **不合并：** 本机配置与两份资源库职责分离，见下文边界。  
+> **对齐：** 2026-12-24（配置迁入主目录 `app.db`；资源库不再存设置）  
 > 流程：[本地扫描](./loadingFlow.md) · [云同步](./icloudSync/cloudSyncFlow.md) · [登录](./icloudSync/loginFlow.md)
 
 SQLite 无标准表/列 COMMENT；用本文当描述 SSOT。
@@ -13,9 +13,9 @@ SQLite 无标准表/列 COMMENT；用本文当描述 SSOT。
 
 | 库 | 路径 | 管什么 |
 |----|------|--------|
+| **app.db** | `<appData>/app.db` | 本机设置键值（托盘 / 自启 / 相册根）与 iCloud 用户表（登录过的 Apple ID、同步开关、CloudKit id） |
 | **media.db** | `<appData>/album/media.db` | 本地相册根上的文件索引、缩略图/代理缓存路径、展示用 meta |
 | **state.db** | `<appData>/icloud-sync/state.db` | iCloud 账号下的**同步资源注册表**（`assets`）与下载态 |
-| **settings.json** | `<appData>/icloud-sync/settings.json` | 非敏感 iCloud 同步配置（含共享图库开关、**本账号 CloudKit id**） |
 
 跨库关联（非 FK）：iCloud **下载成功**时把云侧身份写入 `media.origin*`（见下表 `origin_album` ↔ `assets.catalog_scope`）；之后 **media 与 sync 解耦**（不再为 capture 反查 `dest_path`）。`media.path` 与 `assets.dest_path` 仅在「仍已同步且未硬删」时可能重合。
 
@@ -80,9 +80,9 @@ SQLite 无标准表/列 COMMENT；用本文当描述 SSOT。
 | **`assets`** | 每次 catalog diff、下载结果、跳过策略 | **是**（列表 / 入队 / summary） | **当前真相**：以 `(apple_id, asset_id, part)` 唯一标识云侧一行资源 |
 | **`catalog_*_temp`** | 单次 catalog 批处理 | 否 | 连接级辅助，无长期意义 |
 
-**已废弃：** 旧版 `catalog_observations`（每轮 append 全量快照）不再创建或写入；排查直接在 **`assets`** + **`settings.json`** 进行。本机若仍有该表，可手动 `DROP` 或忽略。
+排查直接在 **`assets`** + **`app.db` 的 `icloud_user`** 进行。代码不再创建或读写旧快照表 `catalog_observations`。
 
-**不在 SQLite：** 当前登录账号的 CloudKit **本人 id** 存在 **`settings.json` → `cloudkitUserRecordId`**（catalog 成功后由 Rust 从 sidecar 带回并持久化）。与 **`assets.contributed_by`**（每条共享资源的贡献者 id）比对，用于「仅下载本人贡献」。
+**不在 `state.db`：** 当前账号的 CloudKit **本人 id** 存在 **`app.db` → `icloud_user.cloudkit_user_record_id`**（catalog 成功后由 Rust 从 sidecar 带回并持久化）。与 **`assets.contributed_by`**（每条共享资源的贡献者 id）比对，用于「仅下载本人贡献」。
 
 ### Schema 策略
 
@@ -151,7 +151,7 @@ SQLite 无标准表/列 COMMENT；用本文当描述 SSOT。
 4. 产品路径「**刷新目录**」：`enqueue=false`，**不会**因刷新把行标成 `download_status=pending`；仅云态/metadata 更新。真正入队在「同步到本地」。
 5. 刷新末尾可能跑 **共享贡献者跳过策略**（改 `cloud_state` / `skip_reason`，非新增行）。
 
-**排查示例（共享本人/他人）：** `settings.json` 的 `cloudkitUserRecordId` 与 `assets.contributed_by`；需要看完整贡献者列表时读 `contributors_json`。
+**排查示例（共享本人/他人）：** `app.db` 的 `icloud_user.cloudkit_user_record_id` 与 `assets.contributed_by`；需要看完整贡献者列表时读 `contributors_json`。
 
 ### 临时表（连接级，可视化工具通常看不到持久行）
 
@@ -180,40 +180,65 @@ SQLite 无标准表/列 COMMENT；用本文当描述 SSOT。
 
 ---
 
-## settings.json（iCloud 同步配置）
+## app.db（主目录本机配置）
 
-实现：`src-tauri/src/icloud_sync/settings.rs` · 前端 `api/icloudSync.ts` · 路径 `<appData>/icloud-sync/settings.json`
+实现：`src-tauri/src/local_store.rs` · 路径 `<appData>/app.db`
 
-| 字段 | 含义 |
-|------|------|
-| `appleId` | 当前/上次使用的 Apple ID（明文；密码在钥匙串） |
-| `icloudDomain` | 产品固定 `cn`（icloud.com.cn）；读盘时强制规范化 |
-| `rememberPassword` | 登录成功后是否把密码写入钥匙串 |
-| `syncHiddenAlbum` | `true` 时 catalog 合并 Hidden 相册；关闭后不再刷新 hidden scope，已下载保留 |
-| `syncSharedLibrary` | `true` 时 catalog 合并 Shared Photo Library（SharedSync 等 zone） |
-| `syncSharedOnlyOwnContributions` | `true` 且上项为真时：共享项中 `contributed_by` 非空且 ≠ `cloudkitUserRecordId` → `assets` 标 `sync_skipped`；**`contributed_by` 为空不误标** |
-| `batchRemoveSkipRecentYear` | 旧字段，读盘兼容；筛选已改到 iCloud 列表日期控件 |
-| `cloudkitUserRecordId` | 本账号 CloudKit **user recordName**（如 `_2115399d…`）。catalog 完成时 sidecar `PrimarySync.ownerRecordName` → Rust **自动写入**；「仅本人贡献」策略的比对基准。**不在 `assets` 表** |
+首次打开时从旧 JSON（及若存在的上一版设置表）导入，成功后删除：
 
-落盘目录**不在**此文件：写死 `{albumRoot}/iCloudSync`（相册根来自 CS 应用设置；hidden/shared 子目录见 `assets.dest_path`）。
+- `<appData>/app-settings.json`
+- `<appData>/album/settings.json`
+- `<appData>/icloud-sync/settings.json`
+- `<appData>/icloud-sync/accountBook.json`
 
-相关非 JSON 文件（同 `icloud-sync/` 目录）：`state.db`、sidecar **session** 目录（登录 cookie，见 `loginFlow.md`）。
+### `settings`
+
+键值表。当前键：
+
+| key | 含义 |
+|-----|------|
+| `minimizeToTrayOnClose` | `1`/`0`：关闭窗口时隐藏到托盘 |
+| `autostart` | `1`/`0`：开机自启 |
+| `rootDir` | 相册根目录 |
+
+### `icloud_user`
+
+一行一个登录过的 Apple ID（主键忽略大小写），与是否勾选「记住我」无关。当前账号是 `last_used_at` 最大的一行。密码不进本表。
+
+| 列 | 含义 |
+|----|------|
+| `apple_id` | 明文 Apple ID；密码在钥匙串 |
+| `remember_password` | `1` 才把密码写入该号钥匙串槽；`0` 仍保留本行账号资料 |
+| `last_used_at` | 最近使用时间（Unix 秒） |
+| `sync_hidden_album` | `1` 时 catalog 合并 Hidden 相册；关闭后不再刷新 hidden scope，已下载保留 |
+| `sync_shared_library` | `1` 时 catalog 合并 Shared Photo Library |
+| `sync_shared_only_own_contributions` | `1` 且上项为真时：共享项中 `contributed_by` 非空且 ≠ 本账号 CloudKit id → `assets` 标 `sync_skipped`；**`contributed_by` 为空不误标** |
+| `cloudkit_user_record_id` | 本账号 CloudKit **user recordName**。catalog 完成时 sidecar `PrimarySync.ownerRecordName` → Rust **自动写入** |
+
+`icloudDomain` 产品固定 `cn`，不入库。落盘目录写死 `{albumRoot}/iCloudSync`（相册根即 `settings.rootDir`）。
+
+### `store_meta`
+
+| key | 含义 |
+|-----|------|
+| `legacy_imported` | `1` 表示旧 JSON / 旧设置表已导入，不再重复导入 |
 
 ---
 
 ## 一览
 
 ```text
+app.db
+├── settings                托盘 / 自启 / 相册根
+├── icloud_user             登录过的 Apple ID；记住我只控制钥匙串密码
+└── store_meta              旧配置导入标记
+
 media.db
 └── media                 本地文件索引 + 展示缓存 + meta
 
 state.db
 ├── assets                  同步资源注册 + 下载/跳过态（含 contributed_by / contributors_json）
 └── (temp) catalog_*        catalog 批处理辅助
-
-<appData>/icloud-sync/settings.json
-└── syncHiddenAlbum / syncSharedLibrary / syncSharedOnlyOwnContributions
-    cloudkitUserRecordId      本账号 CloudKit id（策略比对，不进 assets）
 
 进程内存 job_mem
 └── JobRow                同步 / 刷新目录任务头（不落盘）

@@ -12,7 +12,7 @@ pub const ALBUM_CACHE_VERSION: u32 = 5;
 /// 与前端 `ALBUM_THUMB_GENERATE_SIZE` 对齐；非用户设置——改则须 bump `ALBUM_CACHE_VERSION`
 pub const ALBUM_THUMB_GENERATE_SIZE: u32 = 158;
 
-/// 相册设置（持久化到 `<appData>/album/settings.json`）
+/// 相册设置（持久化到主目录 `app.db` 的 `settings.rootDir`）
 /// @note 旧 JSON 若含 `thumbSize` 会被忽略（已改为编译期常量）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

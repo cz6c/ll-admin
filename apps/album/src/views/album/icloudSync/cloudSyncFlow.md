@@ -47,10 +47,10 @@ flowchart LR
 
 | 项 | 约定 |
 |----|------|
-| 产品开关 | CS **应用设置 → iCloud 同步 →「一并同步 Hidden 相册」**（`settings.json` → `syncHiddenAlbum`） |
+| 产品开关 | 已登录时同步页 **「同步设置」**（`app.db` → 当前账号 `sync_hidden_album`） |
 | catalog | sidecar **双枚举**（library + Hidden 智能相册），**单次 `done` 响应**；Rust **一次** `persist_catalog_delta` / diff |
 | 为何双枚举 | CloudKit 中 Hidden 与 library **互斥查询**，catalog 命令**无法**用单一 `view` 参数一次拉全 |
-| UI | 抽屉**单一列表**混排（按 `sort_key` / 拍摄时间）；hidden 项旁标「隐藏」 |
+| UI | 抽屉**单一列表**混排（按 `sort_key` / 拍摄时间）；「来源」列显示图库 / 隐藏 / 共享 |
 | 落盘 | `catalog_scope=hidden` → `{albumRoot}/iCloudSync/<AppleID>/Hidden/`；入库 `media.origin_album=Hidden` |
 | 主相册墙 | 本地 discover 递归扫描相册根，Hidden 子目录文件**自然纳入**时间轴 |
 | 开关 OFF | 不再 catalog / 列表不展示 hidden 行；DB 内已有 hidden 行**保留**；`mark_catalog_deletions` **仅删 library scope** |
@@ -78,7 +78,7 @@ settings.syncHiddenAlbum
 | **打开抽屉** | 已登录且无进行中任务 | 先读 SQLite 列表；**刚在抽屉内登录/换号**后必自动「仅刷新状态」一次；否则仅 **无目录**（`total=0` 或尚无 `lastCatalogAt`）时自动刷新 |
 | **暂停 / 继续 / 取消** | 忙时底栏 | 与既有 job 控制一致 |
 | **重新开始** | 失败时底栏 | discard → 同步到本地 |
-| **同步 Hidden 相册** | CS 应用设置 | 开关保存到 `syncHiddenAlbum`；下次 catalog /「同步到本地」生效 |
+| **同步 Hidden 相册** | 已登录时同步页「同步设置」 | 开关保存到当前账号 `sync_hidden_album`；下次 catalog /「同步到本地」生效 |
 | **退出登录** | 抽屉标题栏 | 先 pause 运行中 worker → 清 session；**不 discard**；抽屉**内存列表清空**（SQLite 仍保留，换号/重登后 catalog 再展示） |
 | **会话失效** | 下载中 auth 失败 | Rust → `paused_session`；**不 discard**；重登后续传 |
 | **换号登录** | 抽屉登录面板换 Apple ID | discard 旧 job + 清前端 jobId |

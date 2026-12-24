@@ -332,7 +332,7 @@ Remove-Item -Force "$env:APPDATA\com.ll.admin\album\media.db" -ErrorAction Silen
 
 | 路径 | 内容 |
 |------|------|
-| `<appData>/album/settings.json` | rootDir |
+| `<appData>/app.db` | `settings.rootDir` |
 | `<appData>/album/media.db` | 索引 + meta + fail_count |
 | `<appData>/album/thumbs/v{N}/` | WebP + HEIC full + play 代理 |
 | `{rootDir}/` | 用户相册根 |

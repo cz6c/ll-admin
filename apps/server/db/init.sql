@@ -5239,6 +5239,8 @@ CREATE TABLE
     `login_date` timestamp NOT NULL COMMENT '最后登录时间',
     `remark` varchar(500) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '备注',
     `source` varchar(32) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '拉新渠道来源（微信首次归因）',
+    `salary_notify_quota` tinyint NOT NULL DEFAULT 0 COMMENT '月薪核对订阅剩余可发送次数',
+    `salary_notify_last_period` varchar(7) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '上次成功提醒的工资所属月 YYYY-MM',
     PRIMARY KEY (`user_id`),
     UNIQUE KEY `UQ_sys_user_openid` (`openid`),
     KEY `idx_sys_user_dept_id` (`dept_id`)
@@ -5278,6 +5280,8 @@ VALUES
     '127.0.0.1',
     '2024-12-12 09:09:17',
     '管理员',
+    NULL,
+    0,
     NULL
   ),
   (
@@ -5302,6 +5306,8 @@ VALUES
     '127.0.0.1',
     '2024-12-11 03:24:00',
     '测试员',
+    NULL,
+    0,
     NULL
   );
 
@@ -5480,6 +5486,72 @@ LOCK TABLES `license_code` WRITE;
 /*!40000 ALTER TABLE `license_code` ENABLE KEYS */;
 
 UNLOCK TABLES;
+
+--
+-- Table structure for table `drive_score_record`
+--
+DROP TABLE IF EXISTS `drive_score_record`;
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+
+/*!50503 SET character_set_client = utf8mb4 */;
+
+CREATE TABLE
+  `drive_score_record` (
+    `status` enum ('0', '1') COLLATE utf8mb4_general_ci NOT NULL DEFAULT '0' COMMENT '状态',
+    `del_flag` enum ('0', '1') COLLATE utf8mb4_general_ci NOT NULL DEFAULT '0' COMMENT '删除标志',
+    `create_by` int DEFAULT NULL COMMENT '创建者',
+    `create_time` datetime (6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
+    `update_by` int DEFAULT NULL COMMENT '更新者',
+    `update_time` datetime (6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
+    `drive_score_id` int NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    `user_id` int NOT NULL COMMENT '用户ID',
+    `vehicle_name` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '车辆名称/型号',
+    `remark` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '备注',
+    `score_power_response` decimal(2, 1) NOT NULL COMMENT '动力响应与平顺性 0.5-5',
+    `score_chassis_control` decimal(2, 1) NOT NULL COMMENT '底盘滤震与车身控制 0.5-5',
+    `score_steering_braking` decimal(2, 1) NOT NULL COMMENT '转向与制动 0.5-5',
+    `score_nvh_posture` decimal(2, 1) NOT NULL COMMENT 'NVH与驾驶坐姿 0.5-5',
+    `score_hmi_adas` decimal(2, 1) NOT NULL COMMENT '驾驶相关人机与辅助驾驶 0.5-5',
+    `score_energy_range` decimal(2, 1) NOT NULL COMMENT '能耗/续航与补能 0.5-5',
+    `images` json DEFAULT NULL COMMENT '配图URL列表 JSON数组',
+    PRIMARY KEY (`drive_score_id`),
+    KEY `idx_drive_score_record_user_list` (`user_id`, `del_flag`)
+  ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '试驾体验打分记录';
+
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `sys_oper_log`
+--
+DROP TABLE IF EXISTS `sys_oper_log`;
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+
+/*!50503 SET character_set_client = utf8mb4 */;
+
+CREATE TABLE
+  `sys_oper_log` (
+    `oper_id` int NOT NULL AUTO_INCREMENT COMMENT '日志主键',
+    `title` varchar(50) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '模块标题',
+    `business_type` int NOT NULL DEFAULT 0 COMMENT '业务类型',
+    `method` varchar(100) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '方法名称',
+    `request_method` varchar(10) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '请求方式',
+    `operator_type` int NOT NULL DEFAULT 0 COMMENT '操作类别',
+    `oper_name` varchar(50) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '操作人员',
+    `dept_name` varchar(50) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '部门名称',
+    `oper_url` varchar(255) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '请求URL',
+    `oper_ip` varchar(255) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '主机地址',
+    `oper_location` varchar(255) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '操作地点',
+    `oper_param` varchar(2000) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '请求参数',
+    `json_result` varchar(2000) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '返回参数',
+    `oper_time` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '操作时间',
+    `error_msg` varchar(2000) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '错误消息',
+    `cost_time` int NOT NULL DEFAULT 0 COMMENT '消耗时间',
+    PRIMARY KEY (`oper_id`)
+  ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '操作日志记录';
+
+/*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Dumping routines for database 'loca_test'

@@ -123,20 +123,34 @@ const canResend2fa = computed(
 
 const canSubmitLogin = computed(() => appleId.value.trim().length > 0 && password.value.length > 0 && !loggingIn.value && !need2fa.value);
 
-/** 写入 appleId、「记住我」开关；根域恒为 cn（不含密码） */
+/**
+ * 写入本次登录的 appleId 与「记住我」；根域恒为 cn（不含密码）
+ * @note 换号时不带上一个账号的同步开关，由 Rust 保留目标账号原值
+ */
 async function persistLoginSettings() {
   const current = await getIcloudSyncSettings();
-  const next: IcloudSyncSettings = {
-    ...current,
-    appleId: appleId.value.trim(),
-    icloudDomain: ICLOUD_DOMAIN_CN,
-    rememberPassword: rememberMe.value
-  };
+  const nextId = appleId.value.trim();
+  const sameAccount = current.appleId.trim().toLowerCase() === nextId.toLowerCase();
+  const next: IcloudSyncSettings = sameAccount
+    ? {
+        ...current,
+        appleId: nextId,
+        icloudDomain: ICLOUD_DOMAIN_CN,
+        rememberPassword: rememberMe.value
+      }
+    : {
+        appleId: nextId,
+        icloudDomain: ICLOUD_DOMAIN_CN,
+        rememberPassword: rememberMe.value,
+        syncHiddenAlbum: false,
+        syncSharedLibrary: false,
+        syncSharedOnlyOwnContributions: false
+      };
   await saveIcloudSyncSettings(next);
 }
 
 /**
- * 登录成功后更新名册；记住我时写入该号钥匙串（未勾选则由 touch 删槽）
+ * 登录成功后写入名册账号行；记住我时才把密码写入该号钥匙串，未勾选则由 touch 删槽
  * @note 登录 SRP 本身不经钥匙串
  */
 async function syncKeyringAfterSuccess() {

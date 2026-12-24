@@ -1,14 +1,14 @@
 //! iCloud 同步非敏感配置读写
-//! 职责：`<appData>/icloud-sync/settings.json` 的 load/save 与默认输出目录推导
-//! 适用：登录面板与队列读配置；下载并发为编译期常量 `DOWNLOAD_CONCURRENCY`
+//! 职责：主目录 `app.db` 的 `icloud_user` 按当前账号读写同步开关
+//! 适用：登录面板、同步页账号设置与队列读配置；下载并发为编译期常量 `DOWNLOAD_CONCURRENCY`
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
 use super::types::IcloudSyncSettings;
+use crate::local_store;
 
 /// 规整 iCloud 根域：产品仅支持中国大陆 `cn`（忽略入参中的其它值）
 pub fn normalize_icloud_domain(_raw: &str) -> String {
@@ -85,32 +85,80 @@ pub fn icloud_sync_dir(app: &AppHandle) -> Result<PathBuf, String> {
   Ok(dir)
 }
 
-fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
-  Ok(icloud_sync_dir(app)?.join("settings.json"))
-}
-
-/// 读取设置；文件不存在时返回默认值
-/// @note 读盘后强制 `icloud_domain=cn`（产品仅大陆区）
-pub fn load_settings(app: &AppHandle) -> Result<IcloudSyncSettings, String> {
-  let path = settings_path(app)?;
-  if !path.exists() {
-    return Ok(IcloudSyncSettings::default());
+fn settings_from_user(user: &local_store::IcloudUserRow) -> IcloudSyncSettings {
+  IcloudSyncSettings {
+    apple_id: user.apple_id.clone(),
+    icloud_domain: normalize_icloud_domain("cn"),
+    remember_password: user.remember_password,
+    sync_hidden_album: user.sync_hidden_album,
+    sync_shared_library: user.sync_shared_library,
+    sync_shared_only_own_contributions: user.sync_shared_only_own_contributions,
+    batch_remove_skip_recent_year: false,
+    cloudkit_user_record_id: user.cloudkit_user_record_id.clone(),
   }
-  let raw = fs::read_to_string(&path).map_err(|e| format!("读取 iCloud 下载设置失败: {e}"))?;
-  let mut settings: IcloudSyncSettings =
-    serde_json::from_str(&raw).map_err(|e| format!("解析 iCloud 下载设置失败: {e}"))?;
-  settings.icloud_domain = normalize_icloud_domain(&settings.icloud_domain);
-  Ok(settings)
 }
 
-/// 覆盖写入设置（不含 Apple ID 密码）
+/// 读取当前账号的同步设置；没有账号时返回默认值
+/// @note `icloud_domain` 固定为 `cn`
+pub fn load_settings(app: &AppHandle) -> Result<IcloudSyncSettings, String> {
+  let conn = local_store::open(app)?;
+  Ok(match local_store::current_user(&conn)? {
+    Some(user) => settings_from_user(&user),
+    None => IcloudSyncSettings::default(),
+  })
+}
+
+/// 保存当前账号的同步设置（不含密码）
+/// @note 若传入的 Apple ID 与当前账号不同，只切换当前账号并更新「记住我」，不把上一账号的同步开关带过去
 pub fn save_settings(app: &AppHandle, settings: &IcloudSyncSettings) -> Result<(), String> {
-  let path = settings_path(app)?;
-  let mut normalized = settings.clone();
-  normalized.icloud_domain = normalize_icloud_domain(&settings.icloud_domain);
-  let raw =
-    serde_json::to_string_pretty(&normalized).map_err(|e| format!("序列化 iCloud 下载设置失败: {e}"))?;
-  fs::write(&path, raw).map_err(|e| format!("写入 iCloud 下载设置失败: {e}"))
+  let apple_id = settings.apple_id.trim();
+  if apple_id.is_empty() {
+    return Err("Apple ID 不能为空".into());
+  }
+  let conn = local_store::open(app)?;
+  let current = local_store::current_user(&conn)?;
+  let switching = current
+    .as_ref()
+    .map(|user| !user.apple_id.eq_ignore_ascii_case(apple_id))
+    .unwrap_or(true);
+  let mut row = local_store::find_user(&conn, apple_id)?.unwrap_or(local_store::IcloudUserRow {
+    apple_id: apple_id.to_string(),
+    remember_password: false,
+    last_used_at: 0,
+    sync_hidden_album: false,
+    sync_shared_library: false,
+    sync_shared_only_own_contributions: false,
+    cloudkit_user_record_id: None,
+  });
+  row.remember_password = settings.remember_password;
+  row.last_used_at = chrono::Utc::now().timestamp();
+  if !switching {
+    row.sync_hidden_album = settings.sync_hidden_album;
+    row.sync_shared_library = settings.sync_shared_library;
+    row.sync_shared_only_own_contributions = settings.sync_shared_only_own_contributions;
+    row.cloudkit_user_record_id = settings.cloudkit_user_record_id.clone();
+  }
+  local_store::upsert_user(&conn, &row)
+}
+
+/// 把指定 Apple ID 设为当前账号；已有同步开关保持不变
+pub fn set_current_apple_id(app: &AppHandle, apple_id: &str) -> Result<(), String> {
+  let apple_id = apple_id.trim();
+  if apple_id.is_empty() {
+    return Err("Apple ID 不能为空".into());
+  }
+  let conn = local_store::open(app)?;
+  let mut row = local_store::find_user(&conn, apple_id)?.unwrap_or(local_store::IcloudUserRow {
+    apple_id: apple_id.to_string(),
+    remember_password: false,
+    last_used_at: 0,
+    sync_hidden_album: false,
+    sync_shared_library: false,
+    sync_shared_only_own_contributions: false,
+    cloudkit_user_record_id: None,
+  });
+  row.last_used_at = chrono::Utc::now().timestamp();
+  local_store::upsert_user(&conn, &row)
 }
 
 /// 落盘目录写死：`{albumRoot}/iCloudSync`；相册根未配置时返回 None
@@ -124,24 +172,7 @@ pub fn resolve_output_dir(app: &AppHandle) -> Result<Option<PathBuf>, String> {
 
 /// 读取相册根目录（用于 audit 路径等）
 pub fn load_album_root_dir(app: &AppHandle) -> Result<String, String> {
-  let base = app
-    .path()
-    .app_data_dir()
-    .map_err(|e| format!("无法解析应用数据目录: {e}"))?;
-  let path = base.join("album").join("settings.json");
-  if !path.exists() {
-    return Ok(String::new());
-  }
-  let raw = fs::read_to_string(&path).map_err(|e| format!("读取相册设置失败: {e}"))?;
-  #[derive(Deserialize)]
-  #[serde(rename_all = "camelCase")]
-  struct AlbumRootOnly {
-    #[serde(default)]
-    root_dir: String,
-  }
-  let settings: AlbumRootOnly =
-    serde_json::from_str(&raw).map_err(|e| format!("解析相册设置失败: {e}"))?;
-  Ok(settings.root_dir)
+  Ok(crate::album::settings::load_settings(app)?.root_dir)
 }
 
 #[cfg(test)]

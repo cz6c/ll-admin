@@ -33,7 +33,7 @@ pub use queue::SidecarClientHandle;
 pub(crate) use naming::is_sync_asset_filename;
 use settings::{
   clear_session_for_apple_id, load_settings, normalize_icloud_domain, resolve_output_dir,
-  save_settings, session_has_files, session_has_files_for_apple_id,
+  save_settings, session_has_files, session_has_files_for_apple_id, set_current_apple_id,
 };
 
 /**
@@ -241,15 +241,17 @@ pub async fn icloud_sync_save_settings(
 ) -> Result<(), String> {
   tokio::task::spawn_blocking(move || {
     save_settings(&app, &settings)?;
-    let apple_id = settings.apple_id.trim();
+    // 换号时 save_settings 不会把上一账号的同步开关写到新号，策略要以落盘后的当前账号为准
+    let saved = load_settings(&app)?;
+    let apple_id = saved.apple_id.trim();
     if !apple_id.is_empty() {
       if let Ok(db_path) = db::state_db_path(&app) {
         if let Ok(conn) = db::open_db(&db_path) {
-          let policy_on = settings.sync_shared_only_own_contributions && settings.sync_shared_library;
+          let policy_on = saved.sync_shared_only_own_contributions && saved.sync_shared_library;
           let _ = db::apply_shared_contributor_skip_policy(
             &conn,
             apple_id,
-            settings.cloudkit_user_record_id.as_deref(),
+            saved.cloudkit_user_record_id.as_deref(),
             policy_on,
           );
           let _ = app.emit(queue::CLOUD_STATE_CHANGED_EVENT, ());
@@ -300,7 +302,7 @@ pub(crate) fn reset_sidecar_auth(app: &AppHandle, client: &SidecarClient) -> Res
   }
 }
 
-/// 保存 Apple ID 到 settings.json（不含密码）
+/// 保存当前 Apple ID 到用户表（不含密码）
 /// @note Apple ID 变更时会 reset sidecar 并清除旧账号 session，避免误复用
 /// @note 换号可能 reset sidecar（网络），必须离主线程
 #[tauri::command]
@@ -315,11 +317,9 @@ pub async fn icloud_sync_set_credentials(
   }
   let client = sidecar.client();
   tokio::task::spawn_blocking(move || -> Result<bool, String> {
-    let mut settings = load_settings(&app)?;
-    let previous = settings.apple_id.trim().to_string();
-    let account_changed = !previous.is_empty() && previous != apple_id;
-    settings.apple_id = apple_id.clone();
-    save_settings(&app, &settings)?;
+    let previous = load_settings(&app)?.apple_id.trim().to_string();
+    let account_changed = !previous.is_empty() && !previous.eq_ignore_ascii_case(&apple_id);
+    set_current_apple_id(&app, &apple_id)?;
     if account_changed {
       let _ = reset_sidecar_auth(&app, client.as_ref());
       clear_session_for_apple_id(&app, &previous)?;
@@ -340,7 +340,7 @@ pub async fn icloud_sync_list_account_book(
     .map_err(|e| format!("任务失败: {e}"))?
 }
 
-/// 登录成功或更新「记住我」后写入名册；未记住时删该号钥匙串槽
+/// 登录成功后写入名册账号行；「记住我」只决定是否保留钥匙串密码，未勾选则删该号密码槽
 #[tauri::command]
 pub async fn icloud_sync_touch_account_book(
   app: AppHandle,

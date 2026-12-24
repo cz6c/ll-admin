@@ -52,6 +52,13 @@
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "languages": ["SimpChinese"],
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "icons/nsisSidebar.bmp",
+        "headerImage": "icons/nsisHeader.bmp"
       }
     },
     "resources": [

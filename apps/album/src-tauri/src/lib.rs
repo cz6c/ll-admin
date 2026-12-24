@@ -8,6 +8,7 @@ mod app_settings;
 mod diag;
 mod icloud_sync;
 mod license;
+mod local_store;
 mod qzone_legacy;
 mod sync_common;
 mod sync_float;

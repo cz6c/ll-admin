@@ -5,7 +5,7 @@
 import { invokeLogged as invoke } from "@/utils/diag";
 import type { DuplicateGroup, MediaFile } from "@/views/album/types";
 
-/** `album/settings.json` 相册本地设置 */
+/** 相册本地设置，存在主目录 `app.db` */
 export interface AlbumSettings {
   rootDir: string;
 }

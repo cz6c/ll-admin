@@ -32,8 +32,8 @@ description: >-
 
 | 情况 | 动作 |
 |------|------|
-| 只加接口字段 | 改 DTO/service；开发中可只改 Entity+构思 init.sql |
-| 用户同意收口 | 一条 migration + 同步 init.sql 终态 |
+| 只加接口字段 | 改 DTO/service；表结构变更须同步 init.sql → `nestjs-server.mdc` |
+| 用户同意收口 | 一条 migration + 同步 init.sql 终态 → `nestjs-server.mdc` |
 | 通用 SDK | `src/plugins/`，业务只编排 |
 
 ## FAIL / PASS

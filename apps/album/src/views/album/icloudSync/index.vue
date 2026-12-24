@@ -10,13 +10,14 @@
 import IcloudSyncAuthPanel from "./components/IcloudSyncAuthPanel.vue";
 import IcloudOriginalViewer from "./components/IcloudOriginalViewer.vue";
 import IcloudSyncFooter from "./components/IcloudSyncFooter.vue";
+import IcloudSyncSettingsModal from "./components/IcloudSyncSettingsModal.vue";
 import { getAlbumSettings, saveAlbumSettings } from "@/api/album";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import type { CloudSyncDeleteNormalizedResult } from "../cloudSync/cloudSyncDelete";
 import { useIcloudCloudDeleteRunner } from "../cloudSync/useCloudSyncDeleteRunner";
 import { useCloudSyncIntent } from "../cloudSync/useCloudSyncIntent";
-import { cloudStateTagColor } from "../cloudSync/cloudSyncStateDisplay";
+import { cloudStateLabel, cloudStateTagColor } from "../cloudSync/cloudSyncStateDisplay";
 import { loadIcloudSyncCloudList } from "./loadIcloudSyncCloudList";
 import type { VxeGridInstance, VxeGridPropTypes, VxeTableEvents } from "vxe-table";
 import {
@@ -24,6 +25,7 @@ import {
   formatIcloudSyncError,
   getIcloudSyncCloudStateSummary,
   isIcloudSessionAuthFailure,
+  ICLOUD_SKIP_REASON_SHARED_OTHER_CONTRIBUTOR,
   ICLOUD_SYNC_CLOUD_DELETE_PROGRESS_EVENT,
   type IcloudSyncCloudStateFilter,
   type IcloudSyncCloudStateSummary,
@@ -33,7 +35,6 @@ import {
   cloudListRowsToAssetItems,
   cloudListDisplayState,
   cloudListDisplayFilename,
-  cloudStateLabelForRow,
   cloudStateTooltip,
   type IcloudSyncCloudListRow
 } from "./icloudSyncCloudList";
@@ -86,6 +87,8 @@ const {
 } = useIcloudSyncJob();
 
 const loggingOut = ref(false);
+/** 已登录时打开的当前账号同步开关弹窗 */
+const syncSettingsOpen = ref(false);
 /** 页面在 keep-alive 下是否处于激活态；进入主页时刷账号与列表 */
 const pageVisible = ref(true);
 /** 保存目录（下载落在 rootDir/iCloudSync） */
@@ -437,6 +440,7 @@ const cloudGridColumns = computed<VxeGridPropTypes.Columns<CloudListDisplayRow>>
   if (selectMode.value) columns.push({ type: "checkbox", width: 48, align: "center", headerAlign: "center" });
   columns.push(
     { field: "displayFilename", title: "名称", minWidth: 140, slots: { default: "cloudFilename" } },
+    { field: "catalogScope", title: "来源", width: 88, slots: { default: "cloudScope" } },
     { field: "mediaKind", title: "类型", width: 72, slots: { default: "cloudKind" } },
     { field: "captureAt", title: "拍摄时间", width: 144, slots: { default: "cloudCaptureAt" } },
     { field: "displayStateLabel", title: "状态", width: 96, slots: { default: "cloudState" } },
@@ -455,6 +459,24 @@ function cloudKindLabel(row: CloudListDisplayRow): string {
   if (row.mediaKind === "video") return "视频";
   if (row.mediaKind === "live") return "实况";
   return "图片";
+}
+
+/** 来源列：图库 / 隐藏 / 共享；他人贡献的共享项显示「他人共享」 */
+function cloudScopeLabel(row: CloudListDisplayRow): string {
+  if (row.skipReason === ICLOUD_SKIP_REASON_SHARED_OTHER_CONTRIBUTOR) return "他人共享";
+  if (row.isHidden) return "隐藏";
+  if (row.isShared) return "共享";
+  return "图库";
+}
+
+/** 来源列悬停说明 */
+function cloudScopeTitle(row: CloudListDisplayRow): string {
+  if (row.skipReason === ICLOUD_SKIP_REASON_SHARED_OTHER_CONTRIBUTOR) {
+    return "共享图库中由他人添加；已开启「仅下载本人贡献」，不会入队下载";
+  }
+  if (row.isHidden) return "iCloud 隐藏相册";
+  if (row.isShared) return "iCloud 共享图库";
+  return "iCloud 个人图库";
 }
 /** 工具栏禁用提示（与 useCloudSyncIntent 默认文案一致） */
 const TASK_BUSY_HINT = "有任务进行中，请等待完成后再操作";
@@ -532,7 +554,7 @@ function toDisplayRow(row: IcloudSyncCloudListRow): CloudListDisplayRow {
   return {
     ...displayRow,
     displayFilename: cloudListDisplayFilename(displayRow),
-    displayStateLabel: cloudStateLabelForRow(displayRow),
+    displayStateLabel: cloudStateLabel(state),
     displayStateTagColor: cloudStateTagColor(state),
     isHidden: row.catalogScope === "hidden",
     isShared: row.catalogScope === "shared"
@@ -851,6 +873,12 @@ function goLocalAlbum() {
   void router.push("/album/gallery");
 }
 
+/** 同步开关保存后按新 Hidden / 共享范围重拉目录 */
+async function onSyncSettingsSaved() {
+  if (!isLoggedIn.value) return;
+  await onRefreshCatalog();
+}
+
 /** 进入 / 回到本页：刷账号展示，必要时拉列表 */
 function activatePage() {
   pageVisible.value = true;
@@ -909,12 +937,15 @@ onDeactivated(() => {
             <a-button type="link" size="small" danger :loading="loggingOut" @click="onLogout">退出</a-button>
           </p>
         </div>
-        <a-button type="default" @click="goLocalAlbum">
-          <template #icon>
-            <CcIconifyIcon icon="ant-design:folder-open-outlined" width="16px" height="16px" />
-          </template>
-          本地相册
-        </a-button>
+        <a-space>
+          <a-button v-if="isLoggedIn" @click="syncSettingsOpen = true">同步设置</a-button>
+          <a-button type="default" @click="goLocalAlbum">
+            <template #icon>
+              <CcIconifyIcon icon="ant-design:folder-open-outlined" width="16px" height="16px" />
+            </template>
+            本地相册
+          </a-button>
+        </a-space>
       </header>
 
       <div class="drawer-body">
@@ -1020,11 +1051,10 @@ onDeactivated(() => {
                 </div>
               </template>
               <template #cloudFilename="{ row }">
-                <span :title="cloudRowTitle(row)">
-                  <span v-if="row.isHidden" class="cell-flag" title="iCloud 隐藏相册">隐藏</span>
-                  <span v-if="row.isShared" class="cell-flag" title="iCloud 共享图库">共享</span>
-                  {{ row.displayFilename }}
-                </span>
+                <span :title="cloudRowTitle(row)">{{ row.displayFilename }}</span>
+              </template>
+              <template #cloudScope="{ row }">
+                <span :title="cloudScopeTitle(row)">{{ cloudScopeLabel(row) }}</span>
               </template>
               <template #cloudKind="{ row }">
                 {{ cloudKindLabel(row) }}
@@ -1062,6 +1092,7 @@ onDeactivated(() => {
         @close="closeCloudPreview"
         @update:index="previewIndex = $event"
       />
+      <IcloudSyncSettingsModal v-model:open="syncSettingsOpen" @saved="onSyncSettingsSaved" />
     </div>
   </div>
 </template>
@@ -1202,10 +1233,5 @@ onDeactivated(() => {
   align-items: center;
   justify-content: center;
   background: var(--color-bg-mask);
-}
-.cell-flag {
-  margin-right: 4px;
-  font-size: 11px;
-  color: var(--color-text-tertiary);
 }
 </style>

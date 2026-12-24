@@ -8,12 +8,7 @@
 
  */
 
-import {
-  ICLOUD_SKIP_REASON_SHARED_OTHER_CONTRIBUTOR,
-  type IcloudSyncDeleteAssetItem,
-  type IcloudSyncSyncAssetRow
-} from "@/api/icloudSync";
-import { cloudStateLabel } from "../cloudSync/cloudSyncStateDisplay";
+import { ICLOUD_SKIP_REASON_SHARED_OTHER_CONTRIBUTOR, type IcloudSyncDeleteAssetItem, type IcloudSyncSyncAssetRow } from "@/api/icloudSync";
 
 /** 抽屉列表行（rowKey 已归一） */
 
@@ -151,15 +146,6 @@ export function cloudListDisplayState(row: IcloudSyncSyncAssetRow): string {
   if (row.cloudState === "sync_skipped") return "sync_skipped";
 
   return row.cloudState;
-}
-
-/** 角标文案：他人贡献共享项展示「他人共享」 */
-export function cloudStateLabelForRow(row: IcloudSyncSyncAssetRow): string {
-  const state = cloudListDisplayState(row);
-  if (state === "sync_skipped" && row.skipReason === ICLOUD_SKIP_REASON_SHARED_OTHER_CONTRIBUTOR) {
-    return "他人共享";
-  }
-  return cloudStateLabel(state);
 }
 
 /**

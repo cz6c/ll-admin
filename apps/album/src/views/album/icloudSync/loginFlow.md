@@ -145,7 +145,7 @@ flowchart LR
 
 | 路径 | 内容 |
 |------|------|
-| keyring | 按账号分槽存密码；名册 `accountBook.json` 供 Apple ID 建议；**登录 SRP 不读钥匙串** |
+| keyring | 按账号分槽存密码；勾选「记住我」才写入。`app.db` 的 `icloud_user` 保存登录过的 Apple ID，未勾选记住我也保留账号行；**登录 SRP 不读钥匙串** |
 | `{session_dir}/{appleId}.session` | pyicloud session |
 | `auth-diagnostic.json` | 最近一次认证/同步诊断（无密码/验证码） |
 

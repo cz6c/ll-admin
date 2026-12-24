@@ -1,15 +1,15 @@
 //! 应用级本机配置
 //! 职责：开机自启、关闭到托盘
 //! 适用：相册 CS（Tauri）应用设置页与关窗/自启
-
-use std::fs;
-use std::path::PathBuf;
+//! @note 存在主目录 `app.db` 的 `settings` 键值表
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
-/// 应用级非敏感配置（存 `<appData>/app-settings.json`）
-/// @note 历史版本含 AI 接入字段（modelBaseUrl 等），已随功能移除；serde 读取时自动忽略旧字段
+use crate::local_store;
+
+/// 应用级非敏感配置
+/// @note 历史版本含 AI 接入字段，已随功能移除；旧 JSON 导入时忽略这些字段
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -28,35 +28,36 @@ impl Default for AppSettings {
   }
 }
 
-fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
-  let base = app
-    .path()
-    .app_data_dir()
-    .map_err(|e| format!("无法解析应用数据目录: {e}"))?;
-  fs::create_dir_all(&base).map_err(|e| format!("创建应用数据目录失败: {e}"))?;
-  Ok(base.join("app-settings.json"))
-}
-
-/// 读取应用设置；文件不存在时返回默认值并落盘
+/// 读取应用设置；缺键时写入默认值
 pub fn load_settings(app: &AppHandle) -> Result<AppSettings, String> {
-  let path = settings_path(app)?;
-  if !path.exists() {
-    let default = AppSettings::default();
-    let _ = save_settings(app, &default);
-    return Ok(default);
+  let conn = local_store::open(app)?;
+  let settings = AppSettings {
+    minimize_to_tray_on_close: local_store::get_bool_setting(
+      &conn,
+      local_store::KEY_MINIMIZE_TO_TRAY,
+      true,
+    )?,
+    autostart: local_store::get_bool_setting(&conn, local_store::KEY_AUTOSTART, false)?,
+  };
+  if local_store::get_setting(&conn, local_store::KEY_MINIMIZE_TO_TRAY)?.is_none() {
+    save_settings_row(&conn, &settings)?;
   }
-
-  let raw = fs::read_to_string(&path).map_err(|e| format!("读取应用设置失败: {e}"))?;
-  let settings: AppSettings =
-    serde_json::from_str(&raw).map_err(|e| format!("解析应用设置失败: {e}"))?;
   Ok(settings)
 }
 
 /// 覆盖写入应用设置
 pub fn save_settings(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
-  let path = settings_path(app)?;
-  let raw = serde_json::to_string_pretty(settings).map_err(|e| format!("序列化应用设置失败: {e}"))?;
-  fs::write(&path, raw).map_err(|e| format!("写入应用设置失败: {e}"))
+  let conn = local_store::open(app)?;
+  save_settings_row(&conn, settings)
+}
+
+fn save_settings_row(conn: &rusqlite::Connection, settings: &AppSettings) -> Result<(), String> {
+  local_store::put_bool_setting(
+    conn,
+    local_store::KEY_MINIMIZE_TO_TRAY,
+    settings.minimize_to_tray_on_close,
+  )?;
+  local_store::put_bool_setting(conn, local_store::KEY_AUTOSTART, settings.autostart)
 }
 
 /// 同步开机自启插件状态（失败仅记日志）

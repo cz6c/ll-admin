@@ -1,6 +1,6 @@
 <!--
   应用设置全局弹窗
-  职责：开机自启、关闭到托盘、相册根目录、备份源落盘路径，以及诊断包导出
+  职责：开机自启、关闭到托盘、相册根目录，以及诊断包导出
   主流程：打开 → 拉取 → 编辑 → 保存 → 关闭；诊断区独立于保存
   根路径变更：保存前二次确认；确认后写入、关弹窗并强刷，避免旧扫描结果残留
 -->
@@ -8,7 +8,6 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { getAppSettings, saveAppSettings, type AppSettings } from "@/api/appSettings";
 import { type AlbumSettings, getAlbumSettings } from "@/api/album";
-import { formatIcloudSyncError, getIcloudSyncSettings, saveIcloudSyncSettings } from "@/api/icloudSync";
 import { exportDiagPackage, openDiagLogDir } from "@/api/diag";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
@@ -31,12 +30,6 @@ const form = reactive<AppSettings>({
 const rootDir = ref("");
 /** 打开弹窗时的根路径，保存时用来判断是否改过相册根 */
 const loadedRootDir = ref("");
-/** iCloud 是否合并同步 Hidden 相册（sidecar 双枚举、Rust 单 diff） */
-const syncHiddenAlbum = ref(false);
-/** iCloud 是否合并同步 Shared Photo Library */
-const syncSharedLibrary = ref(false);
-/** 共享图库仅下载本人贡献（依赖 catalog 带回 contributed_by） */
-const syncSharedOnlyOwnContributions = ref(false);
 /** 导出诊断包 / 打开日志目录进行中，避免连点 */
 const diagBusy = ref(false);
 async function load() {
@@ -55,16 +48,13 @@ async function load() {
 
 async function loadAlbumSettings() {
   try {
-    const [albumSettings, icloudSettings] = await Promise.all([getAlbumSettings(), getIcloudSyncSettings()]);
+    const albumSettings = await getAlbumSettings();
     rootDir.value = albumSettings.rootDir || "";
     loadedRootDir.value = rootDir.value;
-    syncHiddenAlbum.value = icloudSettings.syncHiddenAlbum === true;
-    syncSharedLibrary.value = icloudSettings.syncSharedLibrary === true;
-    syncSharedOnlyOwnContributions.value = icloudSettings.syncSharedOnlyOwnContributions === true;
   } catch (e) {
     diagError("ui settings: failed to load album settings: " + String(e));
     if (isTauri()) {
-      $feedback.message.error(formatIcloudSyncError(e));
+      $feedback.message.error(e instanceof Error ? e.message : String(e));
     }
   }
 }
@@ -148,16 +138,9 @@ async function saveAlbumSettings(): Promise<boolean> {
       rootDir: rootDir.value.trim()
     };
     await invoke("album_save_settings", { settings: albumPayload });
-    const icloudSettings = await getIcloudSyncSettings();
-    await saveIcloudSyncSettings({
-      ...icloudSettings,
-      syncHiddenAlbum: syncHiddenAlbum.value,
-      syncSharedLibrary: syncSharedLibrary.value,
-      syncSharedOnlyOwnContributions: syncSharedOnlyOwnContributions.value
-    });
     return true;
   } catch (e: unknown) {
-    const msg = isTauri() ? formatIcloudSyncError(e) : typeof e === "string" ? e : "保存失败";
+    const msg = e instanceof Error ? e.message : String(e) || "保存失败";
     $feedback.message.error(msg);
     return false;
   }
@@ -248,7 +231,7 @@ watch(visible, open => {
             <template #title>
               <div class="flex flex-wrap items-center justify-between gap-16px text-14px font-600">
                 <span>相册</span>
-                <span class="text-12px font-400 text-[var(--color-text-tertiary)]">根目录与备份源落盘路径</span>
+                <span class="text-12px font-400 text-[var(--color-text-tertiary)]">扫描与同步的落盘根目录</span>
               </div>
             </template>
             <a-form :label-col="{ style: { width: '120px' } }">
@@ -259,31 +242,6 @@ watch(visible, open => {
                 </div>
                 <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">从该目录开始递归扫描，按子目录分组展示媒体文件</p>
               </a-form-item>
-
-              <template v-if="isTauri()">
-                <a-divider orientation="left">iCloud 同步</a-divider>
-
-                <a-form-item label="落盘目录">
-                  <p class="mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">
-                    固定路径：相册根/iCloudSync/&lt;Apple ID&gt;/；隐藏相册在 …/Hidden/；共享图库在 …/Shared/
-                  </p>
-                </a-form-item>
-
-                <a-form-item label="同步隐藏相册">
-                  <a-checkbox v-model:checked="syncHiddenAlbum">一并同步 Hidden 相册</a-checkbox>
-                  <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">开启后与个人图库混排展示；关闭后不再刷新，已下载文件保留</p>
-                </a-form-item>
-
-                <a-form-item label="同步共享图库">
-                  <a-checkbox v-model:checked="syncSharedLibrary"> 一并同步 Shared Photo Library </a-checkbox>
-                  <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">开启后与个人图库混排展示；关闭后不再刷新，已下载文件保留</p>
-                </a-form-item>
-
-                <a-form-item label="共享图库范围">
-                  <a-checkbox v-model:checked="syncSharedOnlyOwnContributions" :disabled="!syncSharedLibrary"> 仅下载本人贡献的照片与视频 </a-checkbox>
-                  <p class="mt-8px mb-0 text-12px leading-normal text-[var(--color-text-tertiary)]">他人添加的共享项将标记为「他人共享」并跳过下载</p>
-                </a-form-item>
-              </template>
             </a-form>
           </a-card>
 

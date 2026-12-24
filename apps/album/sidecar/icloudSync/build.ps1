@@ -58,10 +58,12 @@ Write-Host "Installing/updating sidecar dependencies + PyInstaller ..." -Foregro
 
 # 入口点 pyinstaller.exe 可能静默崩溃（退出码非零但无输出），改走 python -m 更稳；
 # 原生命令不受 $ErrorActionPreference 约束，必须显式检查 $LASTEXITCODE，避免失败后误用旧产物
+# --noconfirm：COLLECT 发现已有 dist 目录时默认询问是否删除，打包不能停在交互确认
 & $VenvPython -m PyInstaller `
     --onedir `
     --name icloud-sync-agent `
     --clean `
+    --noconfirm `
     --distpath $Dist `
     --workpath (Join-Path $Root "build") `
     --specpath $Root `

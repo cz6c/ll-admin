@@ -1,13 +1,14 @@
 <!--
   应用设置全局弹窗
-  职责：开机自启、关闭到托盘、相册根目录，以及诊断包导出
-  主流程：打开 → 拉取 → 编辑 → 保存 → 关闭；诊断区独立于保存
+  职责：开机自启、关闭到托盘、相册根目录、预览缓存清理、诊断包导出，以及底部软件版本
+  主流程：打开 → 拉取 → 编辑 → 保存 → 关闭；诊断与预览缓存独立于保存
   根路径变更：保存前二次确认；确认后写入、关弹窗并强刷，避免旧扫描结果残留
 -->
 <script setup lang="ts">
+import { getVersion } from "@tauri-apps/api/app";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { getAppSettings, saveAppSettings, type AppSettings } from "@/api/appSettings";
-import { type AlbumSettings, getAlbumSettings } from "@/api/album";
+import { type AlbumSettings, clearAlbumPreviewCache, getAlbumPreviewCacheStats, getAlbumSettings } from "@/api/album";
 import { exportDiagPackage, openDiagLogDir } from "@/api/diag";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
@@ -32,17 +33,86 @@ const rootDir = ref("");
 const loadedRootDir = ref("");
 /** 导出诊断包 / 打开日志目录进行中，避免连点 */
 const diagBusy = ref(false);
+/** 预览缓存占用字节；含 HEIC 预览、播放代理和 iCloud 云预览 */
+const previewCacheBytes = ref(0);
+/** 清理预览缓存进行中 */
+const previewCacheBusy = ref(false);
+/** 安装包版本，来自 Tauri getVersion */
+const appVersion = ref("");
+
 async function load() {
   if (!isTauri()) return;
   loading.value = true;
   try {
     Object.assign(form, await getAppSettings());
     await loadAlbumSettings();
+    await loadPreviewCacheStats();
+    await loadAppVersion();
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     $feedback.message.error(msg);
   } finally {
     loading.value = false;
+  }
+}
+
+/** 读取预览派生缓存占用，供设置页展示 */
+async function loadPreviewCacheStats() {
+  try {
+    const stats = await getAlbumPreviewCacheStats();
+    previewCacheBytes.value = stats.bytes || 0;
+  } catch (e) {
+    diagError("ui settings: failed to load preview cache stats: " + String(e));
+    previewCacheBytes.value = 0;
+  }
+}
+
+/** 读取当前安装版本；失败时留空，避免挡住设置主流程 */
+async function loadAppVersion() {
+  try {
+    appVersion.value = (await getVersion()).trim();
+  } catch (e) {
+    diagError("ui settings: failed to load app version: " + String(e));
+    appVersion.value = "";
+  }
+}
+
+/**
+ * 把字节数格式化成设置页可读占用
+ * @param bytes 预览缓存合计字节
+ */
+function formatPreviewCacheSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+/**
+ * 清理预览缓存目录
+ * @note 清理后需刷新相册才会重新生成大图预览和视频代理
+ */
+async function onClearPreviewCache() {
+  if (!isTauri() || previewCacheBusy.value) return;
+  try {
+    await $feedback.confirm("将删除本机预览用的临时文件，相册里的原照片和视频不会动。清理后请刷新相册，以便重新生成预览。", {
+      title: "清理预览缓存",
+      okText: "清理",
+      okType: "danger"
+    });
+  } catch {
+    return;
+  }
+  previewCacheBusy.value = true;
+  try {
+    const stats = await clearAlbumPreviewCache();
+    previewCacheBytes.value = stats.bytes || 0;
+    $feedback.message.success("预览缓存已清理，刷新相册后会重新生成");
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    $feedback.message.error(msg || "清理预览缓存失败");
+  } finally {
+    previewCacheBusy.value = false;
   }
 }
 
@@ -248,6 +318,23 @@ watch(visible, open => {
           <a-card v-if="isTauri()" class="section-card" :bordered="true">
             <template #title>
               <div class="flex flex-wrap items-center justify-between gap-16px text-14px font-600">
+                <span>预览缓存</span>
+                <span class="text-12px font-400 text-[var(--color-text-tertiary)]">仅本机预览用，不是第二份备份</span>
+              </div>
+            </template>
+            <p class="mt-0 mb-16px text-12px leading-normal text-[var(--color-text-tertiary)]">
+              软件会在本机另外生成 HEIC 预览图和视频播放文件，方便在 Windows 上查看。 浏览尚未同步到本机的 iCloud
+              照片时，也会留下预览缓存。相册文件夹里的原件不会被改写。
+            </p>
+            <div class="flex flex-wrap items-center gap-16px">
+              <span class="text-14px">当前占用 {{ formatPreviewCacheSize(previewCacheBytes) }}</span>
+              <a-button :loading="previewCacheBusy" :disabled="loading" @click="onClearPreviewCache">清理预览缓存</a-button>
+            </div>
+          </a-card>
+
+          <a-card v-if="isTauri()" class="section-card" :bordered="true">
+            <template #title>
+              <div class="flex flex-wrap items-center justify-between gap-16px text-14px font-600">
                 <span>诊断</span>
                 <span class="text-12px font-400 text-[var(--color-text-tertiary)]">出问题时导出本机日志发给技术支持</span>
               </div>
@@ -260,6 +347,8 @@ watch(visible, open => {
               <a-button :disabled="diagBusy" @click="onOpenLogDir">打开日志目录</a-button>
             </a-space>
           </a-card>
+
+          <p v-if="appVersion" class="settings-version">版本 {{ appVersion }}</p>
         </div>
       </div>
     </a-spin>
@@ -285,5 +374,12 @@ watch(visible, open => {
     padding: 12px 16px;
     min-height: auto;
   }
+}
+.settings-version {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-tertiary);
 }
 </style>

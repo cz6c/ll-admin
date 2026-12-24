@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::cache_dirs;
 use super::thumbnail;
-use super::types::ALBUM_CACHE_VERSION;
 
 /// 原媒体移入系统回收站（可还原）；失败时回退永久删除并打日志
 pub fn trash_original_file(path: &Path) -> Result<(), String> {
@@ -46,9 +46,7 @@ fn append_playback_caches(
   if let Some(p) = db_playback.map(str::trim).filter(|s| !s.is_empty()) {
     push_unique(to_remove, PathBuf::from(p));
   }
-  let cache_dir = album_data_dir
-    .join("thumbs")
-    .join(format!("v{ALBUM_CACHE_VERSION}"));
+  let cache_dir = cache_dirs::preview_cache_dir(cache_dirs::app_data_from_album_dir(album_data_dir));
   if let Some(derived) = thumbnail::probe_playback_cache(&cache_dir, source_path) {
     push_unique(to_remove, PathBuf::from(derived));
   }
@@ -106,16 +104,29 @@ pub fn purge_derived_cache_paths(paths: &[PathBuf]) {
 }
 
 /**
- * 清掉缓存目录里 0 字节文件，以及数据库不再引用的成品
- * @note 不删 `.partial`（可能正被写入）；不删缓存目录以外的路径（含「源文件即可播放」）
+ * 清掉缩略图/预览目录里 0 字节文件，以及数据库不再引用的相册派生缓存
+ * @note 不删 `.partial`（可能正被写入）；预览目录里的 iCloud 云缓存不按 media.db 扫孤儿
  */
 pub fn sweep_orphan_caches(album_data_dir: &Path, referenced: &[String]) {
   use std::collections::HashSet;
-  let cache_dir = album_data_dir
-    .join("thumbs")
-    .join(format!("v{ALBUM_CACHE_VERSION}"));
+  let app_data = cache_dirs::app_data_from_album_dir(album_data_dir);
   let referenced: HashSet<String> = referenced.iter().map(|p| normalize_cache_key(Path::new(p))).collect();
-  let Ok(entries) = std::fs::read_dir(&cache_dir) else {
+  // 缩略图目录整夹按 media.db 引用清孤儿
+  sweep_dir_orphans(&cache_dirs::thumbs_dir(app_data), &referenced, |_| true);
+  // 预览目录只清相册派生文件；iCloud `.bin/.ctype/.src/.mp4` 不在 media.db，不能当孤儿删
+  sweep_dir_orphans(
+    &cache_dirs::preview_cache_dir(app_data),
+    &referenced,
+    cache_dirs::is_album_preview_name,
+  );
+}
+
+fn sweep_dir_orphans(
+  cache_dir: &Path,
+  referenced: &std::collections::HashSet<String>,
+  include: fn(&str) -> bool,
+) {
+  let Ok(entries) = std::fs::read_dir(cache_dir) else {
     return;
   };
   for entry in entries.flatten() {
@@ -128,6 +139,9 @@ pub fn sweep_orphan_caches(album_data_dir: &Path, referenced: &[String]) {
     if name.ends_with(".partial") {
       continue;
     }
+    if !include(&name) {
+      continue;
+    }
     let empty = std::fs::metadata(&path).map(|m| m.len() == 0).unwrap_or(false);
     if empty || !referenced.contains(&normalize_cache_key(&path)) {
       purge_cache_file(&path);
@@ -137,6 +151,21 @@ pub fn sweep_orphan_caches(album_data_dir: &Path, referenced: &[String]) {
 
 fn normalize_cache_key(path: &Path) -> String {
   path.to_string_lossy().replace('\\', "/").to_lowercase()
+}
+
+fn preview_cache_dir_for(album_data_dir: &Path) -> PathBuf {
+  cache_dirs::preview_cache_dir(cache_dirs::app_data_from_album_dir(album_data_dir))
+}
+
+/// 统计预览缓存占用（整夹：HEIC JPEG、播放代理、iCloud 云预览）；目录不存在视为 0
+pub fn preview_cache_bytes(album_data_dir: &Path) -> u64 {
+  cache_dirs::dir_bytes(&preview_cache_dir_for(album_data_dir))
+}
+
+/// 清空预览缓存目录，保留宫格缩略图
+/// @note 只扫 `<appData>/previewCache`，不会碰到相册根里的原件
+pub fn clear_preview_cache_files(album_data_dir: &Path) -> Result<u64, String> {
+  cache_dirs::clear_preview_cache_dir(&preview_cache_dir_for(album_data_dir))
 }
 
 #[cfg(windows)]
@@ -198,6 +227,58 @@ mod tests {
     assert!(path.is_file());
     purge_cache_file(&path);
     assert!(!path.is_file());
+  }
+
+  #[test]
+  fn preview_cache_clear_keeps_webp_thumbs() {
+    let nanos = SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .expect("time")
+      .as_nanos();
+    let app_data = std::env::temp_dir().join(format!("album_preview_cache_{nanos}"));
+    let album = app_data.join("album");
+    let thumbs = cache_dirs::thumbs_dir(&app_data);
+    let preview_dir = cache_dirs::preview_cache_dir(&app_data);
+    std::fs::create_dir_all(&album).expect("album dir");
+    std::fs::create_dir_all(&thumbs).expect("thumbs dir");
+    std::fs::create_dir_all(&preview_dir).expect("preview dir");
+    let thumb = thumbs.join("a.webp");
+    let preview = preview_dir.join("b_full.jpg");
+    let play = preview_dir.join("c_play.mp4");
+    let cloud = preview_dir.join("d.bin");
+    std::fs::write(&thumb, b"thumb").expect("thumb");
+    std::fs::write(&preview, b"preview-bytes").expect("preview");
+    std::fs::write(&play, b"play").expect("play");
+    std::fs::write(&cloud, b"icloud").expect("cloud");
+    assert_eq!(preview_cache_bytes(&album), 23);
+    clear_preview_cache_files(&album).expect("clear");
+    assert!(thumb.is_file());
+    assert!(!preview.is_file());
+    assert!(!play.is_file());
+    assert!(!cloud.is_file());
+    assert_eq!(preview_cache_bytes(&album), 0);
+    let _ = std::fs::remove_dir_all(&app_data);
+  }
+
+  #[test]
+  fn sweep_keeps_icloud_preview_files() {
+    let nanos = SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .expect("time")
+      .as_nanos();
+    let app_data = std::env::temp_dir().join(format!("album_sweep_preview_{nanos}"));
+    let album = app_data.join("album");
+    let preview_dir = cache_dirs::preview_cache_dir(&app_data);
+    std::fs::create_dir_all(&album).expect("album dir");
+    std::fs::create_dir_all(&preview_dir).expect("preview dir");
+    let orphan = preview_dir.join("gone_full.jpg");
+    let cloud = preview_dir.join("keep.bin");
+    std::fs::write(&orphan, b"orphan").expect("orphan");
+    std::fs::write(&cloud, b"icloud").expect("cloud");
+    sweep_orphan_caches(&album, &[]);
+    assert!(!orphan.is_file());
+    assert!(cloud.is_file());
+    let _ = std::fs::remove_dir_all(&app_data);
   }
 
   #[test]

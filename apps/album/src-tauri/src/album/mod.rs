@@ -4,6 +4,7 @@
 
 mod content_hash;
 mod media_meta;
+pub(crate) mod cache_dirs;
 pub(crate) mod db;
 mod duplicates;
 pub mod copy_save;
@@ -19,7 +20,7 @@ mod thumb_ingress;
 pub(crate) mod types;
 mod watcher;
 
-pub use types::{AlbumSettings, DuplicateGroup, MediaGroup};
+pub use types::{AlbumSettings, DuplicateGroup, MediaGroup, PreviewCacheStats};
 /// 同步落盘后静默写入 media.db（不出图；刷新 album_scan 再出图）
 pub use thumb_ingress::enqueue_thumbs_from_sync;
 
@@ -135,37 +136,8 @@ pub async fn album_scan(
     (Arc::clone(&guard.dirty), root_changed)
   };
 
-  // 缓存目录代际迁移：删 thumbs/v*（非当前 vN）+ 清 DB 缓存路径；与 cache_key 公式变更配套 bump
-  let mut migrated_here = false;
-  {
-    let thumbs_dir = album_data_dir.join("thumbs");
-    let current_ver = format!("v{}", types::ALBUM_CACHE_VERSION);
-    if let Ok(entries) = std::fs::read_dir(&thumbs_dir) {
-      for entry in entries.flatten() {
-        if let Some(name) = entry.file_name().to_str() {
-          if name != current_ver {
-            let _ = std::fs::remove_dir_all(entry.path());
-            log::info!("album: removed old cache version dir: {}", name);
-            migrated_here = true;
-          }
-        }
-      }
-    }
-    if migrated_here {
-      let album_dir_for_migrate = album_data_dir.clone();
-      let _ = tokio::task::spawn_blocking(move || {
-        let conn = db::open_db(&album_dir_for_migrate)?;
-        db::clear_all_cache_paths(&conn)
-      })
-      .await;
-      dirty_flag.store(true, Ordering::SeqCst);
-      log::info!("album: cache version migrated, forcing full discover");
-    }
-  }
-
   let need_full_discover = force
     || root_changed
-    || migrated_here
     || dirty_flag.load(Ordering::SeqCst);
 
   let ffmpeg_bin = ffmpeg::resolve_ffmpeg_binary(&app);
@@ -556,9 +528,7 @@ fn prepare_playback(
     .unwrap_or(0);
 
   let album_data_dir = album_dir(&app)?;
-  let cache_dir = album_data_dir
-    .join("thumbs")
-    .join(format!("v{}", types::ALBUM_CACHE_VERSION));
+  let cache_dir = cache_dirs::preview_cache_dir(cache_dirs::app_data_from_album_dir(&album_data_dir));
   std::fs::create_dir_all(&cache_dir).map_err(|e| format!("创建播放缓存目录失败: {e}"))?;
 
   let cache_file = thumbnail::playback_cache_file(&cache_dir, &path, modified);
@@ -792,4 +762,49 @@ pub async fn album_reveal_in_explorer(app: AppHandle, path: String) -> Result<()
     .opener()
     .reveal_item_in_dir(&target)
     .map_err(|e| format!("在资源管理器中显示失败: {e}"))
+}
+
+/// 预览缓存占用：HEIC 全尺寸图、播放代理、iCloud 云预览；不含宫格缩略图
+#[tauri::command]
+pub async fn album_preview_cache_stats(app: AppHandle) -> Result<PreviewCacheStats, String> {
+  tokio::task::spawn_blocking(move || {
+    let album_data_dir = album_dir(&app)?;
+    Ok(PreviewCacheStats {
+      bytes: fs_delete::preview_cache_bytes(&album_data_dir),
+    })
+  })
+  .await
+  .map_err(|e| format!("任务失败: {e}"))?
+}
+
+/// 清理预览缓存目录；保留缩略图与相册原件
+/// @note 扫描管线进行中拒绝清理，避免删掉正在写入的预览文件
+#[tauri::command]
+pub async fn album_clear_preview_cache(
+  app: AppHandle,
+  state: State<'_, Mutex<AlbumState>>,
+) -> Result<PreviewCacheStats, String> {
+  {
+    let guard = state.lock().map_err(|e| format!("锁失败: {e}"))?;
+    if guard
+      .pipeline
+      .as_ref()
+      .is_some_and(|handle| !handle.is_finished())
+    {
+      return Err("正在准备预览，请稍后再清理".to_string());
+    }
+  }
+
+  tokio::task::spawn_blocking(move || {
+    let album_data_dir = album_dir(&app)?;
+    let removed = fs_delete::clear_preview_cache_files(&album_data_dir)?;
+    let conn = db::open_db(&album_data_dir)?;
+    db::clear_preview_playback_paths(&conn)?;
+    log::info!("album: preview cache cleared bytes={removed}");
+    Ok(PreviewCacheStats {
+      bytes: fs_delete::preview_cache_bytes(&album_data_dir),
+    })
+  })
+  .await
+  .map_err(|e| format!("任务失败: {e}"))?
 }

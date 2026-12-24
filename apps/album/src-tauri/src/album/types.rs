@@ -3,9 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-/// 磁盘缓存目录代际（`album/thumbs/v{N}/`）；bump 时删旧 v* 目录并清 DB 缓存路径
+/// 缩略图规则代际。目录已不再带 vN；改 size / cache_key 公式须 bump，并清 `<appData>/thumbs` 与 DB 缓存路径
 /// - v4: cache_key 曾混入本常量；discover 复用 DB 绝对路径，与 hash 无关
-/// - v5: cache_key 仅 stem + modified + size；目录版本单独负责批量作废
+/// - v5: cache_key 仅 stem + modified + size
+#[allow(dead_code)] // 扫描不再按目录代际作废缓存；保留常量供改规则时对照
 pub const ALBUM_CACHE_VERSION: u32 = 5;
 
 /// 缩略图生成参数（传给 `generate_thumbnail` 的 size；实际 WebP 边长 = max(size×2, 256) = 316）
@@ -19,6 +20,14 @@ pub const ALBUM_THUMB_GENERATE_SIZE: u32 = 158;
 pub struct AlbumSettings {
   /// 相册根目录绝对路径
   pub root_dir: String,
+}
+
+/// 预览缓存占用（HEIC 全尺寸 JPEG + 播放代理 + iCloud 云预览；不含宫格缩略图）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewCacheStats {
+  /// 预览缓存目录合计字节数
+  pub bytes: u64,
 }
 
 impl Default for AlbumSettings {

@@ -141,3 +141,21 @@ export async function openAlbumDir(relPath: string): Promise<void> {
 export async function revealAlbumInExplorer(path: string): Promise<void> {
   await invoke("album_reveal_in_explorer", { path });
 }
+
+/** 预览缓存占用；含 HEIC 预览、播放代理和 iCloud 云预览，不含宫格缩略图 */
+export interface AlbumPreviewCacheStats {
+  bytes: number;
+}
+
+/** 读取预览缓存占用 */
+export function getAlbumPreviewCacheStats(): Promise<AlbumPreviewCacheStats> {
+  return invoke<AlbumPreviewCacheStats>("album_preview_cache_stats");
+}
+
+/**
+ * 清理预览缓存目录，保留宫格缩略图和相册原件
+ * @returns 清理后的占用，正常应为 0
+ */
+export function clearAlbumPreviewCache(): Promise<AlbumPreviewCacheStats> {
+  return invoke<AlbumPreviewCacheStats>("album_clear_preview_cache");
+}

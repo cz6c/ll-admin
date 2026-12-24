@@ -345,7 +345,7 @@ icloud catalog delta job {id}: added=… modified=… meta_refresh=… unchanged
 - 列表不拉 thumb；协议 `icloudimg` `k=original` 仅灯箱当前项
 - 本地 dest 在盘则直接出图：HEIC 转 JPEG；MOV/HEVC 转 H.264。未同步则 sidecar `preview_probe` `size=original` 拉 ORIGINAL
 - `thumb` / `medium` 探针仍不回落 ORIGINAL
-- 缓存：`<appData>/icloud-sync/media-cache`；并发门闩 2
+- 缓存：`<appData>/previewCache`（与 HEIC 全尺寸图、播放代理同目录）；并发门闩 2
 
 ---
 

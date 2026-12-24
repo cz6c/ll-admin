@@ -11,6 +11,7 @@ use rusqlite::params;
 use tauri::{AppHandle, Emitter};
 use walkdir::WalkDir;
 
+use super::cache_dirs;
 use super::db;
 use super::ffmpeg;
 use super::media_meta::{resolve_capture_meta, MediaMetaFill};
@@ -18,7 +19,7 @@ use super::scan_state::ScanCancelToken;
 use super::thumbnail;
 use super::types::{
   AlbumScanProgressPayload, AlbumThumbReadyPayload, MediaFile,
-  MediaGroup, MediaKind, ALBUM_CACHE_VERSION,
+  MediaGroup, MediaKind,
 };
 
 pub const ALBUM_SCAN_PROGRESS_EVENT: &str = "album://scan-progress";
@@ -789,10 +790,12 @@ pub(crate) fn pair_live_photos(files: &mut Vec<MediaFile>) {
   files.retain(|f| !(f.ext == "mov" && consumed_movs.contains(&f.path)));
 }
 
-fn cache_dir_for(album_dir: &Path) -> PathBuf {
-  album_dir
-    .join("thumbs")
-    .join(format!("v{ALBUM_CACHE_VERSION}"))
+fn thumbs_dir_for(album_dir: &Path) -> PathBuf {
+  cache_dirs::thumbs_dir(cache_dirs::app_data_from_album_dir(album_dir))
+}
+
+fn preview_dir_for(album_dir: &Path) -> PathBuf {
+  cache_dirs::preview_cache_dir(cache_dirs::app_data_from_album_dir(album_dir))
 }
 
 /// 第一阶段：发现文件并构建分组（含索引命中缓存路径）
@@ -815,7 +818,7 @@ pub fn discover_groups(
   // scale-on-decode 上线后：超大图若已打满 fail 阈值会永久跳过，清计数允许再入队
   let _ = db::reset_exhausted_oversized_thumb_failures(&conn);
   let indexed = db::load_indexed_paths(&conn, root)?;
-  let cache_dir = cache_dir_for(album_dir);
+  let cache_dir = preview_dir_for(album_dir);
 
   // 各备份源输出目录：异物收容后再 WalkDir
   if let Some(sync_dir) = crate::icloud_sync::resolve_sync_output_dir(app) {
@@ -1144,7 +1147,8 @@ pub fn run_thumbnail_pipeline(
 ) {
   let still_current = || pipeline_epoch.load(Ordering::SeqCst) == my_epoch;
 
-  let cache_dir = cache_dir_for(&album_dir);
+  let thumbs_dir = thumbs_dir_for(&album_dir);
+  let preview_dir = preview_dir_for(&album_dir);
   let conn = db::open_db(&album_dir).ok();
   let fail_counts = conn
     .as_ref()
@@ -1206,7 +1210,8 @@ pub fn run_thumbnail_pipeline(
 
     let outcomes = thumbnail::generate_thumbnails_batch_with_progress(
       &pending,
-      &cache_dir,
+      &thumbs_dir,
+      &preview_dir,
       super::types::ALBUM_THUMB_GENERATE_SIZE,
       ffmpeg_bin.as_deref(),
       on_progress,
@@ -1308,7 +1313,7 @@ pub fn run_thumbnail_pipeline(
           &app,
           conn,
           &root,
-          &cache_dir,
+          &preview_dir,
           ffmpeg_bin.as_deref(),
           probe_bin.as_deref(),
           &cancel,

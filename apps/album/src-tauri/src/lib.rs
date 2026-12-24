@@ -99,6 +99,8 @@ pub fn run() {
       album::album_nudge_playback,
       album::album_open_dir,
       album::album_reveal_in_explorer,
+      album::album_preview_cache_stats,
+      album::album_clear_preview_cache,
       icloud_sync::icloud_sync_ping,
       icloud_sync::icloud_sync_get_settings,
       icloud_sync::icloud_sync_save_settings,

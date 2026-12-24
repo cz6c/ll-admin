@@ -16,12 +16,12 @@ use serde_json::json;
 use tauri::http::{header, Request, StatusCode};
 use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder, Wry};
 
-use crate::album::{db as album_db, ffmpeg, heic_decode, settings as album_settings, thumbnail};
+use crate::album::{cache_dirs, db as album_db, ffmpeg, heic_decode, settings as album_settings, thumbnail};
 use crate::sync_common::FetchGate;
 
 use super::db::{get_asset_dest_path, get_asset_preview_source, open_db, state_db_path};
 use super::queue::SidecarClientHandle;
-use super::settings::{icloud_sync_dir, load_settings};
+use super::settings::load_settings;
 use super::sidecar::session_dir;
 
 /// 同时向 sidecar 发起预览上限（sidecar 本身单飞，>2 只会堆线程）
@@ -536,7 +536,7 @@ fn sniff_image_ctype(bytes: &[u8]) -> Option<String> {
 }
 
 fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
-  let dir = icloud_sync_dir(app)?.join("media-cache");
+  let dir = cache_dirs::preview_cache_dir(&crate::local_store::app_data_dir(app)?);
   fs::create_dir_all(&dir).map_err(|e| format!("创建 iCloud 媒体缓存目录失败: {e}"))?;
   Ok(dir)
 }

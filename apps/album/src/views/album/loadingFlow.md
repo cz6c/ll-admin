@@ -227,13 +227,15 @@ flowchart TB
 ### 缓存路径
 
 ```text
-thumbs/v{ALBUM_CACHE_VERSION}/{hash}.webp       # 网格（先写 *.partial 再改名）
-thumbs/v{ALBUM_CACHE_VERSION}/{hash}_full.jpg  # 仅 HEIC 全尺寸预览
-thumbs/v{ALBUM_CACHE_VERSION}/{hash}_play.mp4  # HEVC/MOV 代理
-hash ← stem + modified + size（目录代际在 v{N}）
+<appData>/thumbs/{hash}.webp                       # 网格（先写 *.partial 再改名）
+<appData>/previewCache/{hash}_full.jpg             # 仅 HEIC 全尺寸预览
+<appData>/previewCache/{hash}_play.mp4             # HEVC/MOV 代理
+hash ← stem + modified + size
 ```
 
-`playback_path` 指向 `_play.mp4`，或等于源路径（已确认可直接播放）。0 字节文件不算命中。扫描开始会清掉空文件和数据库不再引用的成品，不删正在写的 `.partial`。
+旧布局（`album/thumbs/v*`、`icloud-sync/media-cache`）由 `scripts/migrateCacheLayout.py` 迁到上述目录，应用启动不搬家。
+
+`playback_path` 指向 `_play.mp4`，或等于源路径（已确认可直接播放）。0 字节文件不算命中。扫描开始会清掉空文件和数据库不再引用的成品，不删正在写的 `.partial`。iCloud 云预览 `.bin/.ctype` 也在 `previewCache`，不按 media.db 引用扫孤儿。
 
 ### 刷新 / dirty
 
@@ -319,22 +321,24 @@ hash ← stem + modified + size（目录代际在 v{N}）
 |------|------|
 | 宫格长期占位 | 看缩略图进度；查 ffmpeg |
 | HEIC 空白 | 等 preview；或清缓存重扫 |
-| HEIC 只有 512×512 | 清 `thumbs/v*` 重扫 |
+| HEIC 只有 512×512 | 清 `thumbs/` 与 `previewCache` 后重扫 |
 | 视频分辨率不准 | 确认已走 ffmpeg 探测，非海报尺寸 |
 | Live / HEVC 打开仍转圈 | 查 `playback_path` 是否已写入且文件非空；邻项 nudge 只加速，全库预热才是主路径 |
 | 文件数不对 / 改文件不更新 | force 刷新 |
-| db 与缓存不一致 | 同时删 `thumbs/` + `media.db` |
+| db 与缓存不一致 | 同时删 `thumbs/` + `previewCache/` + `media.db` |
 
 ```powershell
-Remove-Item -Recurse -Force "$env:APPDATA\com.ll.admin\album\thumbs"
-Remove-Item -Force "$env:APPDATA\com.ll.admin\album\media.db" -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force "$env:APPDATA\com.cz6.icloudsync\thumbs"
+Remove-Item -Recurse -Force "$env:APPDATA\com.cz6.icloudsync\previewCache"
+Remove-Item -Force "$env:APPDATA\com.cz6.icloudsync\album\media.db" -ErrorAction SilentlyContinue
 ```
 
 | 路径 | 内容 |
 |------|------|
 | `<appData>/app.db` | `settings.rootDir` |
 | `<appData>/album/media.db` | 索引 + meta + fail_count |
-| `<appData>/album/thumbs/v{N}/` | WebP + HEIC full + play 代理 |
+| `<appData>/thumbs/` | 宫格 WebP |
+| `<appData>/previewCache/` | HEIC full、play 代理、iCloud 云预览 |
 | `{rootDir}/` | 用户相册根 |
 
 调试：`pnpm run cs:dev` · `cargo test album::` · `cargo check`

@@ -8,11 +8,12 @@ use std::sync::Mutex;
 
 use tauri::{AppHandle, State};
 
+use super::cache_dirs;
 use super::db;
 use super::ffmpeg;
 use super::settings::{album_dir, load_settings};
 use super::thumbnail;
-use super::types::{MediaFile, MediaKind, ALBUM_CACHE_VERSION, ALBUM_THUMB_GENERATE_SIZE};
+use super::types::{MediaFile, MediaKind, ALBUM_THUMB_GENERATE_SIZE};
 use super::AlbumState;
 
 /// 另存为同目录 JPEG 副本并入库（擦除 / 修复共用）
@@ -60,13 +61,14 @@ pub async fn album_save_copy(
     let media = build_media_file(root, &dest)?;
     db::upsert_media_file(&conn, root, &media)?;
 
-    let cache_dir = album_data_dir
-      .join("thumbs")
-      .join(format!("v{ALBUM_CACHE_VERSION}"));
+    let app_data = cache_dirs::app_data_from_album_dir(&album_data_dir);
+    let thumbs_dir = cache_dirs::thumbs_dir(app_data);
+    let preview_dir = cache_dirs::preview_cache_dir(app_data);
     let ffmpeg_bin = ffmpeg::resolve_ffmpeg_binary(&app);
     let outcome = thumbnail::generate_thumbnail(
       &dest_str,
-      &cache_dir,
+      &thumbs_dir,
+      &preview_dir,
       ALBUM_THUMB_GENERATE_SIZE,
       ffmpeg_bin.as_deref(),
     );

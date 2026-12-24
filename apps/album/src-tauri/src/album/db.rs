@@ -1431,14 +1431,15 @@ pub fn reset_exhausted_oversized_thumb_failures(conn: &Connection) -> Result<u32
   Ok(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
-/// 清空 thumb/preview/playback 缓存路径（`ALBUM_CACHE_VERSION` bump 迁移时调用）
-pub fn clear_all_cache_paths(conn: &Connection) -> Result<(), String> {
+/// 只清 HEIC 预览与播放代理路径，保留宫格缩略图
+/// @note 用户清理预览缓存后，下次扫描会按缺 preview/playback 再生成；缩略图仍可立刻出宫格
+pub fn clear_preview_playback_paths(conn: &Connection) -> Result<(), String> {
   conn
     .execute(
-      "UPDATE media SET thumb_path = NULL, preview_path = NULL, playback_path = NULL, fail_count = 0",
+      "UPDATE media SET preview_path = NULL, playback_path = NULL, fail_count = 0",
       [],
     )
-    .map_err(|e| format!("清空缓存路径失败: {e}"))?;
+    .map_err(|e| format!("清空预览缓存路径失败: {e}"))?;
   Ok(())
 }
 

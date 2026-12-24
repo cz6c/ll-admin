@@ -11,10 +11,11 @@ use rusqlite::Connection;
 use tauri::AppHandle;
 use walkdir::WalkDir;
 
+use super::cache_dirs;
 use super::scanner::{pair_live_photos, SKIP_DIRS};
 use super::types::{
   DuplicateFileSide, DuplicateGroup, DuplicateLegacyItem, DuplicateMatchConfidence, MediaFile,
-  MediaKind, ALBUM_CACHE_VERSION, ALBUM_THUMB_GENERATE_SIZE,
+  MediaKind, ALBUM_THUMB_GENERATE_SIZE,
 };
 use super::{db, ffmpeg, settings, thumbnail};
 
@@ -444,13 +445,14 @@ pub fn resolve_display_thumb_on_demand(app: &AppHandle, path: &str) -> Option<St
 
   let album_data_dir = settings::album_dir(app).ok()?;
   let conn = db::open_db(&album_data_dir).ok()?;
-  let cache_dir = album_data_dir
-    .join("thumbs")
-    .join(format!("v{ALBUM_CACHE_VERSION}"));
+  let app_data = cache_dirs::app_data_from_album_dir(&album_data_dir);
+  let thumbs_dir = cache_dirs::thumbs_dir(app_data);
+  let preview_dir = cache_dirs::preview_cache_dir(app_data);
   let ffmpeg_bin = ffmpeg::resolve_ffmpeg_binary(app);
   let outcome = thumbnail::generate_thumbnail(
     path,
-    &cache_dir,
+    &thumbs_dir,
+    &preview_dir,
     ALBUM_THUMB_GENERATE_SIZE,
     ffmpeg_bin.as_deref(),
   );

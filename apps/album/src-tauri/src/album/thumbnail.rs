@@ -1,6 +1,6 @@
 //! 缩略图生成
 //! 职责：网格 WebP 缩略图；HEIC 扫描时同步生成全尺寸预览 JPEG；HEVC 播放代理路径
-//! 缓存位置：`<appData>/album/thumbs/v{ALBUM_CACHE_VERSION}/`（目录代际由 types 常量 bump）
+//! 缓存位置：WebP 在 `<appData>/thumbs/`；全尺寸 JPEG / 播放代理在 `<appData>/previewCache/`
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -248,13 +248,17 @@ fn publish_partial(partial: &Path, final_path: &Path) -> Option<String> {
 }
 
 /// 生成网格 WebP。HEIC 另见 `generate_heif_thumbnail`：先落全尺寸预览 JPEG，再边解边缩缩略图
+/// @param thumbs_dir 宫格 WebP 目录
+/// @param preview_dir HEIC 全尺寸 JPEG 目录
 pub fn generate_thumbnail(
   path: &str,
-  cache_dir: &Path,
+  thumbs_dir: &Path,
+  preview_dir: &Path,
   size: u32,
   ffmpeg_bin: Option<&Path>,
 ) -> ThumbnailOutcome {
-  let _ = std::fs::create_dir_all(cache_dir);
+  let _ = std::fs::create_dir_all(thumbs_dir);
+  let _ = std::fs::create_dir_all(preview_dir);
   let file_path = Path::new(path);
 
   let modified = std::fs::metadata(file_path)
@@ -266,8 +270,8 @@ pub fn generate_thumbnail(
 
   let target = (size * 2).max(256);
   // target≈316（size=158）：对齐宫格 ~180～210 × DPR≤1.5；改 size/公式须 bump ALBUM_CACHE_VERSION
-  let cache_file = thumb_cache_file(cache_dir, path, modified, target);
-  let preview_file = preview_cache_file(cache_dir, path, modified);
+  let cache_file = thumb_cache_file(thumbs_dir, path, modified, target);
+  let preview_file = preview_cache_file(preview_dir, path, modified);
 
   let ext = file_path
     .extension()
@@ -439,7 +443,8 @@ fn generate_heif_thumbnail(
 /// @note HEIC 单独限流，不与小图缩略图共用满核；结果顺序与 `paths` 对齐
 pub fn generate_thumbnails_batch_with_progress(
   paths: &[String],
-  cache_dir: &Path,
+  thumbs_dir: &Path,
+  preview_dir: &Path,
   size: u32,
   ffmpeg_bin: Option<&Path>,
   on_progress: Arc<dyn Fn(u32, u32) + Send + Sync>,
@@ -508,7 +513,7 @@ pub fn generate_thumbnails_batch_with_progress(
                 ));
                 continue;
               }
-              let result = generate_thumbnail(&paths[index], cache_dir, size, ffmpeg_bin);
+              let result = generate_thumbnail(&paths[index], thumbs_dir, preview_dir, size, ffmpeg_bin);
               let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
               progress(done, total);
               local.push((index, result));
@@ -538,7 +543,7 @@ mod tests {
 
   #[test]
   fn cache_key_stable_for_same_source() {
-    let dir = Path::new("/tmp/thumbs/v5");
+    let dir = Path::new("/tmp/thumbs");
     let path = "E:\\photos\\00001_IMG_1.HEIC";
     let modified = 1_700_000_000_i64;
     assert_eq!(
@@ -549,7 +554,7 @@ mod tests {
 
   #[test]
   fn cache_key_changes_when_modified_changes() {
-    let dir = Path::new("/tmp/thumbs/v5");
+    let dir = Path::new("/tmp/thumbs");
     let path = "E:\\photos\\00001_IMG_1.HEIC";
     assert_ne!(
       preview_cache_file(dir, path, 100),
@@ -592,7 +597,7 @@ mod tests {
     let cache = base.join("cache");
     let _ = std::fs::create_dir_all(&cache);
     let path = jpg.to_string_lossy().into_owned();
-    let outcome = generate_thumbnail(&path, &cache, crate::album::types::ALBUM_THUMB_GENERATE_SIZE, None);
+    let outcome = generate_thumbnail(&path, &cache, &cache, crate::album::types::ALBUM_THUMB_GENERATE_SIZE, None);
     assert_eq!(outcome.thumb_path.as_deref(), Some(path.as_str()));
     let _ = std::fs::remove_dir_all(&base);
   }
@@ -619,7 +624,7 @@ mod tests {
     ));
     let _ = std::fs::create_dir_all(&cache);
     let path = src.to_string_lossy().into_owned();
-    let outcome = generate_thumbnail(&path, &cache, crate::album::types::ALBUM_THUMB_GENERATE_SIZE, Some(ffmpeg.as_path()));
+    let outcome = generate_thumbnail(&path, &cache, &cache, crate::album::types::ALBUM_THUMB_GENERATE_SIZE, Some(ffmpeg.as_path()));
     let thumb = outcome.thumb_path.expect("huge jpg should get webp thumb");
     assert_ne!(thumb, path);
     assert!(thumb.ends_with(".webp"));

@@ -597,7 +597,6 @@ onMounted(async () => {
 onActivated(() => {
   window.addEventListener("keydown", onAlbumKey);
   if (!albumPageReady.value) return;
-  refreshDeveloperLicense();
   void (async () => {
     await loadSettings();
     if (rootDir.value) {

@@ -236,7 +236,7 @@ hash ← stem + modified + size
 |------|-------|------|
 | mount 且 dirty/首次/root 变 | false | discover（含清孤儿缓存） |
 | mount 且干净 | false | load_groups |
-| keep-alive 回相册 | false | 同 mount：dirty/root 变则 discover，否则 load_groups；已有列表时静默更新，不重置滚动 |
+| keep-alive 回相册 | false | 同 mount：dirty/root 变则 discover，否则 load_groups；已有列表时静默更新，不重置滚动。授权档位只在首次 mount 读取 |
 | 刷新 / 重试 | **true** | discover |
 | watcher 2s | — | 只置 dirty，等下次进入或刷新 |
 | 设置改 rootDir | — | dirty + 清空 last_root |

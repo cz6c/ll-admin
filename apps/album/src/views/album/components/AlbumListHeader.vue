@@ -91,7 +91,7 @@ function onBatchMenuClick(info: { key: string | number }) {
         <template #icon>
           <CcIconifyIcon icon="mdi:cloud-outline" width="16px" height="16px" />
         </template>
-        返回 iCloud
+        iCloud
       </a-button>
       <a-button shape="circle" :title="viewModeToggleTitle" @click="emit('toggleView')">
         <template #icon>

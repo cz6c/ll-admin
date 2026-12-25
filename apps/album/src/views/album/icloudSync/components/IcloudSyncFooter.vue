@@ -11,7 +11,7 @@ import { useIcloudSyncJob } from "../useIcloudSyncJob";
 defineOptions({ name: "AlbumIcloudSyncFooter" });
 
 const props = defineProps<{
-  /** 本页任务会话内展示底栏；关抽屉不清；用户 × 或登出可收起 */
+  /** 本页任务会话内展示底栏；切页不清；用户 × 或登出可收起，收起后回页不再打开完成态 */
   sessionActive: boolean;
 }>();
 

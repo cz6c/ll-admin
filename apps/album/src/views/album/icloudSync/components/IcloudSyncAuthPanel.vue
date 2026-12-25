@@ -31,7 +31,7 @@ defineOptions({ name: "IcloudSyncAuthPanel" });
 const ICLOUD_DOMAIN_CN = "cn" as const;
 
 const props = defineProps<{
-  /** 抽屉打开且未登录时为 true，触发拉状态并重置瞬时字段 */
+  /** 未登录时为 true，触发拉状态；keep-alive 切走不要改 false，否则 2FA 现场会被清掉 */
   active: boolean;
 }>();
 

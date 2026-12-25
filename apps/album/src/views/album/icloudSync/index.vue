@@ -3,7 +3,8 @@
   职责：整页登录 / 云端列表 / 先勾选再操作；忙时底栏进度；桌面进度球由 Rust 控制
   主流程：hydrate → 保存目录 → 登录 → 工具栏（开始同步 / 批量下载 / 批量移除 + 早于某日筛选 + 文件名搜索 + 刷新）→ 列表；查看打开原图灯箱
   操作：列表常驻勾选；批量下载/移除只处理勾选中符合状态的项；开始同步下载当前账号全部可下载项
-  同步完成：有失败项时可按上次入队 id 重试（任务结束后失败行会回到待下载）
+  同步完成：有失败项时可按上次入队 id 重试（任务结束后失败行会回到待下载）；完成底栏关掉后切页回来不再显示
+  keep-alive：回页只静默补列表，不重走首次激活；未登录切走保留登录/2FA 现场
   @note 方案 3：全量轻量元数据进内存；列表用 vxe-grid 虚拟滚动；列表不拉缩略图
 -->
 <script setup lang="ts">
@@ -71,8 +72,6 @@ const {
   isCatalogTask,
   isSyncTask,
   starting,
-  isDone,
-  isFailed,
   hasIncompleteTask,
   onRefreshCatalog,
   onStartSelected,
@@ -97,9 +96,6 @@ const rootDir = ref("");
  * 若不门禁，刷新会先闪「先选保存目录」。
  */
 const bootstrapping = ref(true);
-
-/** 页面可见且未登录：内嵌登录面板 */
-const authPanelActive = computed(() => pageVisible.value && !isLoggedIn.value);
 
 /** 轻量全量单次拉取上限（与 Rust clamp 一致） */
 const CLOUD_META_CHUNK = 2000;
@@ -153,20 +149,23 @@ function rememberLastDownloadAssetIds(ids: string[]) {
 const deletingCloud = ref(false);
 const deleteRunner = useIcloudCloudDeleteRunner();
 /**
- * 底栏与任务绑定：进行中/结果展示时为 true；关抽屉不收起，再开仍见
+ * 底栏与任务绑定：进行中为 true；完成/失败结果也保持，直到用户关掉
  * @note 仅用户点底栏 × 或退出登录时清零
  */
 const footerSessionActive = ref(false);
 
-/** 按当前 job / 删云 runner 恢复底栏展示（再开抽屉、hydrate 后） */
+/**
+ * 进程重启后 hydrate 到未完成任务时打开底栏
+ * @note 回页不走这里：页面 keep-alive，进行中底栏关不掉，完成态关掉后也不该再被任务结果态拉开
+ */
 function syncIcloudFooterSessionWithJob() {
-  if (deleteRunner.isRunning.value || deleteRunner.showFooter.value) {
+  if (deleteRunner.isRunning.value) {
     footerSessionActive.value = true;
     return;
   }
   if (isCataloging.value || isCatalogTask.value) return;
   if (!isSyncTask.value) return;
-  if (starting.value || hasIncompleteTask.value || isDone.value || isFailed.value) {
+  if (starting.value || hasIncompleteTask.value) {
     footerSessionActive.value = true;
   }
 }
@@ -692,10 +691,13 @@ async function maybeAutoRefreshCatalogIfNeeded() {
   await onRefreshCatalog();
 }
 
-/** 进入主页：先读本地列表，必要时自动拉 iCloud 目录 */
-async function bootstrapCloudDrawer() {
+/**
+ * 进入主页：先读本地列表，必要时自动拉 iCloud 目录
+ * @param silent 回页补数：不亮 loading、不滚回顶部，保住 keep-alive 现场
+ */
+async function bootstrapCloudDrawer(opts?: { silent?: boolean }) {
   if (!pageVisible.value || !isLoggedIn.value) return;
-  await refreshCloudAssets();
+  await refreshCloudAssets(opts);
   await maybeAutoRefreshCatalogIfNeeded();
 }
 
@@ -844,7 +846,7 @@ watch(isLoggedIn, loggedIn => {
   void bootstrapCloudDrawer();
 });
 
-watch([hasIncompleteTask, isDone, isFailed, () => deleteRunner.phase.value], () => syncIcloudFooterSessionWithJob());
+watch([hasIncompleteTask, starting, () => deleteRunner.isRunning.value], () => syncIcloudFooterSessionWithJob());
 
 /** catalog / 完成等态变更：静默回写角标，不打断浏览 */
 watch(cloudStateTick, () => refreshCloudIfVisible({ silent: true }));
@@ -917,15 +919,20 @@ async function onSyncSettingsSaved() {
   await onRefreshCatalog();
 }
 
-/** 进入 / 回到本页：刷账号展示，必要时拉列表 */
-function activatePage() {
+/**
+ * 进入 / 回到本页：刷账号展示，必要时拉列表；底栏显隐跟 keep-alive 现场，不在回页时重算
+ * @param opts.silent 回页为 true，列表静默补数
+ */
+function activatePage(opts?: { silent?: boolean }) {
   pageVisible.value = true;
   void refreshAccountSettings();
-  syncIcloudFooterSessionWithJob();
   if (rootDir.value) {
-    void bootstrapCloudDrawer();
+    void bootstrapCloudDrawer(opts);
   }
 }
+
+/** 首次挂载完成前，onActivated 不重复激活（keep-alive 首次进入会先 mounted 再 activated） */
+const icloudPageReady = ref(false);
 
 onMounted(async () => {
   try {
@@ -935,12 +942,15 @@ onMounted(async () => {
   } finally {
     bootstrapping.value = false;
   }
+  // 首次进入才按 hydrate 到的未完成任务打开底栏；之后 keep-alive 回页保持现场
+  syncIcloudFooterSessionWithJob();
   activatePage();
+  icloudPageReady.value = true;
 });
 
 onActivated(() => {
-  if (bootstrapping.value) return;
-  void loadRootDir().then(() => activatePage());
+  if (!icloudPageReady.value) return;
+  void loadRootDir().then(() => activatePage({ silent: true }));
 });
 
 onDeactivated(() => {
@@ -977,13 +987,13 @@ onDeactivated(() => {
             <template #icon>
               <CcIconifyIcon icon="ant-design:folder-open-outlined" width="16px" height="16px" />
             </template>
-            本地相册
+            浏览照片
           </a-button>
         </a-space>
       </header>
 
       <div class="drawer-body" :class="{ 'is-auth': !isLoggedIn }">
-        <IcloudSyncAuthPanel v-if="!isLoggedIn" :active="authPanelActive" @logged-in="onLoggedIn" />
+        <IcloudSyncAuthPanel v-if="!isLoggedIn" :active="!isLoggedIn" @logged-in="onLoggedIn" />
 
         <template v-else>
           <div ref="cloudTableWrapRef" class="cloud-grid-wrap" :aria-busy="loadingCloud || isCataloging">

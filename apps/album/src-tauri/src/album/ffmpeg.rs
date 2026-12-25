@@ -442,6 +442,7 @@ pub fn decode_raster_via_ffmpeg(
 }
 
 /// HEIC/HEIF → JPEG 全尺寸落盘（不 `-map`，Apple HEIC 多路 512 瓦片需 demuxer 自拼完整画布）
+/// @note 预览先写 `*_full.jpg.partial`：ffmpeg 不能从 `.partial` 推断 muxer，必须显式 `-c:v mjpeg -f image2`（播放代理已用 `-f mp4` 同理）
 pub fn convert_heif_to_jpeg(ffmpeg: &Path, input: &Path, output: &Path) -> bool {
   let mut cmd = Command::new(ffmpeg);
   cmd.args([
@@ -455,7 +456,16 @@ pub fn convert_heif_to_jpeg(ffmpeg: &Path, input: &Path, output: &Path) -> bool 
     "-i",
   ]);
   cmd.arg(input);
-  cmd.args(["-frames:v", "1", "-q:v", "3"]);
+  cmd.args([
+    "-frames:v",
+    "1",
+    "-c:v",
+    "mjpeg",
+    "-q:v",
+    "3",
+    "-f",
+    "image2",
+  ]);
   cmd.arg(output);
   run_ffmpeg(cmd)
 }
@@ -663,6 +673,36 @@ mod tests {
     let img = decode_raster_via_ffmpeg(&ffmpeg, &src, Some(64)).expect("ffmpeg scale decode");
     assert!(img.width() <= 64);
     assert!(img.height() <= 64);
+    let _ = std::fs::remove_dir_all(&base);
+  }
+
+  /// 预览原子落盘名为 `*_full.jpg.partial`，ffmpeg 不能靠扩展名选 muxer
+  #[test]
+  fn convert_heif_to_jpeg_accepts_partial_suffix() {
+    let ffmpeg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+      .join("resources")
+      .join("ffmpeg.exe");
+    if !ffmpeg.is_file() {
+      return;
+    }
+    let base = std::env::temp_dir().join(format!(
+      "album_ffmpeg_heif_partial_{}",
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+    ));
+    let _ = std::fs::create_dir_all(&base);
+    let src = base.join("src.png");
+    image::RgbImage::new(16, 16)
+      .save(&src)
+      .expect("write png");
+    let out = base.join("hash_full.jpg.partial");
+    assert!(convert_heif_to_jpeg(&ffmpeg, &src, &out));
+    let bytes = std::fs::read(&out).expect("read partial jpeg");
+    assert!(!bytes.is_empty());
+    // `.partial` 后缀会让 image crate 无法从扩展名猜格式，改从内存解码
+    image::load_from_memory(&bytes).expect("partial output is jpeg");
     let _ = std::fs::remove_dir_all(&base);
   }
 }

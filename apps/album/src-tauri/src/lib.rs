@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use tauri::{
   menu::{Menu, MenuItem},
   tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-  Emitter, Manager,
+  Manager,
 };
 
 /// debug / release 都写 `app_log_dir`；debug 额外打控制台。单文件约 2MB，合计保留 5 份。
@@ -47,12 +47,6 @@ fn focus_main(app: &tauri::AppHandle) {
     let _ = w.unminimize();
     let _ = w.set_focus();
   }
-}
-
-/// 主窗内打开工具页（admin | /path）
-fn open_in_main(app: &tauri::AppHandle, target: &str) {
-  focus_main(app);
-  let _ = app.emit_to("main", "app:navigate", target);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -140,10 +134,9 @@ pub fn run() {
 
       let handle = app.handle();
 
-      // 托盘保留快捷入口；应用内菜单由前端 CcToolsBar 提供
-      let tray_album = MenuItem::with_id(handle, "tray_album", "打开本地相册", true, None::<&str>)?;
+      // 托盘菜单只留退出；点图标左键仍聚焦主窗。应用内入口由前端提供
       let tray_quit = MenuItem::with_id(handle, "tray_quit", "退出", true, None::<&str>)?;
-      let tray_menu = Menu::with_items(handle, &[&tray_album, &tray_quit])?;
+      let tray_menu = Menu::with_items(handle, &[&tray_quit])?;
 
       let icon = app
         .default_window_icon()
@@ -153,13 +146,11 @@ pub fn run() {
       let _tray = TrayIconBuilder::new()
         .icon(icon)
         .menu(&tray_menu)
-        .tooltip("本地相册")
-        .on_menu_event(|app, event| match event.id().as_ref() {
-          "tray_album" => open_in_main(app, "album"),
-          "tray_quit" => {
+        .tooltip("云相册备份助手")
+        .on_menu_event(|app, event| {
+          if event.id().as_ref() == "tray_quit" {
             app.exit(0);
           }
-          _ => {}
         })
         .on_tray_icon_event(|tray, event| {
           if let TrayIconEvent::Click {

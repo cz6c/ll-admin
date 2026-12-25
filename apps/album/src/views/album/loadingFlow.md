@@ -1,10 +1,10 @@
 # 本地相册 — 加载与扫描流程
 
-> **职责：** 扫描本地根 → 秒出宫格 → 后台展示资产（缩略图/HEIC 预览/尺寸）→ 元数据补空 → 按类型处理播放代理。  
+> **职责：** 扫描本地根 → 秒出宫格 → 后台展示资产（缩略图/HEIC 预览/尺寸）→ 元数据补空；播放代理在打开灯箱时生成。  
 > **页面：** `index.vue` · `MediaViewer.vue` · `LivePhotoPlayer.vue`  
 > **实现：** `src-tauri/src/album/`（mod / scanner / thumbnail / db / media_meta / watcher / ffmpeg …）  
 > **前置：** 设置页已配 `rootDir`；HEIC/视频建议捆绑 `ffmpeg`  
-> **对齐：** 2026-10-16
+> **对齐：** 2026-12-25
 
 姊妹文档：[云同步](./icloudSync/cloudSyncFlow.md) · [登录](./icloudSync/loginFlow.md) · [表目录](./schemaCatalog.md)
 
@@ -20,19 +20,19 @@
    └─ sync 异物     output_dir 下非 `{yyyyMMdd}_{HHmmss}_{id16}`（及旧式 unix / `{unix}_{acct8}_{id16}`）媒体 → 移入 `pending/`（随后仍 discover，扁平宫格可见）
 ② 展示 thumb        网格图 + HEIC preview + 尺寸真源         → 不挡首屏
 ③ 元数据 meta       仅补 capture_at、camera（空才写；EXIF→文件名前缀） → 紧挨②成功之后
-④ 播放 playback     H.264 代理或「源即可播」结论         → 扫描期后台预热，打开只读缓存
+④ 播放 playback     H.264 代理或「源即可播」结论         → 打开灯箱时生成；邻项提前准备
 ```
 
 双模式：`gallery` 按日宫格 + 图库筛 + 年份轴；`files` 面包屑 + 当前层文件夹/媒体（`AlbumFileBrowser`）。discover 仍全库扁平；**排序/筛选只在前端**（`capture_at` 升序；无拍摄时间沉底；**不用** `modified`）；Rust 不排拍摄序。图库键 `origin`+`origin_account`。批量：更多菜单进意图 → 勾选/框选 → 执行（`useAlbumModeSelect`）。改拍摄时间可覆盖已有值（`source=user`，同步风格文件名前缀；EXIF 勾选才写）。
 
 | 对象 | ④ 时机 | 说明 |
 |------|--------|------|
-| **HEVC / MOV** | **预热**：②③ 之后同 pipeline 转 `_play.mp4` | 实况与普通 HEVC 都走；打开命中缓存 |
-| **H.264 且非 MOV** | **预热时写结论**：`playback_path` = 源路径 | 不转码、之后不再探测 |
+| **HEVC / MOV** | **打开灯箱**：`album_ensure_playback` 转 `_play.mp4` | 实况与普通 HEVC 都走；再次打开命中缓存 |
+| **H.264 且非 MOV** | **打开时写结论**：`playback_path` = 源路径 | 不转码、之后不再探测 |
 | 已有有效 `playback_path` | 跳过 | 非空文件才算命中 |
-| 缓存未命中 | **兜底**：`album_ensure_playback` | 打日志；不作为主路径 |
+| 邻项 | **提前准备**：前后各 2 张 `album_nudge_playback` | 不挡当前张切换 |
 
-Viewer / LivePhotoPlayer：**优先**已有 `playbackPath`。查看器把前后各 2 张插到预热队首（`album_nudge_playback`）。未命中才转码，视频先出缩略图，不挡住切换。
+Viewer / LivePhotoPlayer：**优先**已有 `playbackPath`。未命中才转码，视频先出缩略图。扫描阶段只出宫格封面和 HEIC 预览，**不**全库转播放代理。
 
 ### 类型矩阵
 
@@ -40,8 +40,8 @@ Viewer / LivePhotoPlayer：**优先**已有 `playbackPath`。查看器把前后�
 |------|--------|----------|--------|----------|
 | JPG/PNG 等 | ≤8MP 进程内解码再缩 WebP；&gt;8MP 边解边缩。原图当缩略图仅 ≤100KB 且 ≤2MP | origin→EXIF→文件名；EXIF 机型 | — | thumb；大图禁止回退原路径 |
 | HEIC/HEIF | ffmpeg **直接写**全尺寸 `_full.jpg`，再从该 JPEG 边解边缩 WebP。失败才 WIC 一次出两份 | 同上（EXIF 常弱，时间靠 origin/文件名） | — | thumb；预览必须 preview |
-| **单独视频** | **只抽 1 帧**封面（管道，`-ss 0`） | 通常无 EXIF | HEVC 扫描期预热；H.264 非 MOV 记源路径 | 封面 WebP |
-| **Live** | still 同上；**mov 不抽宫格帧** | still 的时间/机型 | **扫描期预热** mov | **still** thumb |
+| **单独视频** | **只抽 1 帧**封面（管道，`-ss 0`） | 通常无 EXIF | 打开灯箱时转 HEVC / 记 H.264 可播结论 | 封面 WebP |
+| **Live** | still 同上；**mov 不抽宫格帧** | still 的时间/机型 | 打开灯箱时转 mov 代理 | **still** thumb |
 
 ### 尺寸真源（禁止混用）
 
@@ -68,24 +68,22 @@ Viewer / LivePhotoPlayer：**优先**已有 `playbackPath`。查看器把前后�
 ### 目标 pipeline
 
 ```text
-收集：缺 thumb / HEIC 缺 preview / Live 或视频缺播放结论
+收集：缺 thumb / HEIC 缺 preview
   → 并行②：小图池与 HEIC 池分开（HEIC 常态 ≤2，内存吃紧 ≤1）
   → 成功：磁盘 partial→rename；emit thumb-ready
   → 【落库②】每 8 条 flush：thumb_path/preview/width/height + 同批 meta 元数据
   → ③：仅补 capture_at、camera；非视频缺尺寸；视频 ffmpeg 探测时长/分辨率
   → 【落库③】meta 16 / 尺寸 32 / 探测 12 条一批
-  → ④：实况 MOV + 缺结论的普通视频；HEVC/MOV 转代理，H.264 非 MOV 写源路径
-  → 【落库④】每段 8 条转码后 flush playback_path（刷新只续剩余项）
-  → 末尾回填：缺 meta / 缺播放结论（仍按上列批量）
-打开：缓存命中直接播；未命中 ensure_playback 兜底（打日志）
-查看器：前后各 2 张 album_nudge_playback 插到队首
+打开灯箱：缓存命中直接播；未命中 `ensure_playback` 转代理或写可播结论
+查看器：前后各 2 张 `album_nudge_playback` 提前准备
 ```
 
 ### 不做
 
 - 把 H.264 非 MOV 再转一遍  
 - 用 8MP 去缩小 1200 万～2400 万的 HEIC 预览  
-- 打开才生成 preview / 播放代理作为主路径  
+- 打开才生成 HEIC preview 作为主路径
+- 扫描期全库转播放代理  
 - Live 宫格用 mov 首帧  
 - discover 跑 EXIF / 转码  
 - 海报尺寸覆盖 ffmpeg 探测  
@@ -114,11 +112,11 @@ flowchart LR
   D --> Ddb[落库① sync_media_index]
   E --> F[宫格可见]
   Ddb --> F
-  F --> G[pipeline ②→③→④]
+  F --> G[pipeline ②→③]
   G --> H[thumb-ready 事件]
   F --> I[MediaViewer]
-  I -->|邻项| J[nudge 队首]
-  I -->|未命中| K[ensure_playback 兜底]
+  I -->|当前张| K[ensure_playback]
+  I -->|邻项| J[nudge 提前准备]
 ```
 
 **管线内落库**（常量见 `scanner.rs`；完整分叉见下节流程图）：
@@ -144,17 +142,13 @@ flowchart TB
     M5[视频缺 duration_ms] --> M6["落库：每 12 条探测后 duration + 分辨率"]
   end
 
-  subgraph p4["④ 播放预热 live-proxy（进度文案「组装实况」）"]
-    P1[list_*_missing_playback] --> P2["段内并行转码，每段 8 条"]
-    P2 --> P3["落库：段末 update_playback_path_batch<br/>失败 mark_thumb_failed"]
-  end
-
   idx --> F[返回 groups · 宫格可见]
   F --> p2
   p2 --> p3
-  p3 --> p4
-  p4 --> Done[进度 done=全完成]
+  p3 --> Done[扫描后台结束]
 ```
+
+打开灯箱后再走 ④：`ensure_playback` / 邻项 `nudge` 写 `playback_path`。
 
 | 阶段 | 写入表字段 | 批量 | 触发时机 |
 |------|-----------|------|----------|
@@ -163,8 +157,7 @@ flowchart TB
 | ③ meta | `capture_at` `camera` `capture_at_probed` | **16** | 每批 EXIF 解析完 |
 | ③ 尺寸 | `width` `height` | **32** | 文件头探测累积满批 |
 | ③ 时长 | `duration_ms`（顺带分辨率） | **12** | 每批探测 worker 结束 |
-| ④ playback | `playback_path` | **8**（段） | 每段转码 join 后；刷新已落库项不再入队 |
-| 打开兜底 | `playback_path` 等 | 单条 | `album_ensure_playback`（非正常扫库主路径） |
+| ④ playback | `playback_path` | 单条 | 打开灯箱 `album_ensure_playback`；邻项 `album_nudge_playback` |
 
 | 步 | 发生什么 | 用户看到 |
 |----|----------|----------|
@@ -173,15 +166,15 @@ flowchart TB
 | 2b | **load_groups** 秒返；不打断在跑 pipeline | 几乎无感 |
 | 3 | 返回列表 + watcher（2s debounce→dirty） | **宫格出现** |
 | 4 | pipeline：全扫必起；cache_hit 仅旧任务结束时补跑；各阶段**分批量落库**（见上表） | 进度条；占位→实图 |
-| 5 | ②路径+尺寸 → ③时间/机型 → ④代理或可播结论 + emit（与落库同批或紧接） | 卡片/信息条更新 |
-| 5b | 末尾回填缺 meta / 缺播放结论（仍按 ③④ 批量写库） | 旧库补全 |
+| 5 | ②路径+尺寸 → ③时间/机型 | 卡片/信息条更新 |
+| 5b | 末尾回填缺 meta / 缺尺寸 / 缺时长 | 旧库补全 |
 | — | **刷新/取消**：epoch 失效前 flush；重启只扫 `media.db` 仍缺项 | total ≈ 剩余量，非全库重算 |
-| 6 | Viewer 读缓存；未命中才兜底转码，先出缩略图 | 全屏预览 |
+| 6 | Viewer 打开才转播放代理；邻项提前准备；先出缩略图 | 全屏预览 |
 | 6b | 工具栏可打开相册根目录 | 系统文件夹 |
 
 **硬规则（改代码勿破）：**
 
-1. 两阶段：discover 阻塞返回；②③④绝不挡首屏。  
+1. 两阶段：discover 阻塞返回；②③绝不挡首屏。播放代理不进扫描管线。  
 2. IPC **不传 base64**，只传路径 + `convertFileSrc`。  
 3. 增量：`path + size + modified`；`fail_count ≥ 2` 跳过。  
 4. 新扫描换 **cancel + epoch**；过期 pipeline 禁止写库 / emit。  
@@ -189,7 +182,7 @@ flowchart TB
 6. **dirty 在 cancel/wait 前清零**；discover 失败回滚 dirty。  
 7. **cache_hit 不 cancel** 进行中的 pipeline。  
 8. rootDir 变 → dirty + 清空 last_root → 下次必 discover。  
-9. **HEVC/MOV 扫描期预热；H.264 非 MOV 只记可播结论**。打开转码只是未命中兜底。
+9. **HEVC/MOV 打开灯箱才转代理；H.264 非 MOV 打开时记可播结论**。扫描只复用已有 `playback_path`。
 
 
 ---
@@ -203,7 +196,7 @@ flowchart TB
 | 未配根目录 | — | 空态 | 无 |
 | discover | `discover` | 是 | 否 |
 | load_groups 秒返 | `discover` | 几乎无感 | 是 |
-| 缩略图/预热中 | `thumbnails`（可再分 live-proxy） | 否 | **是** |
+| 缩略图生成中 | `thumbnails` | 否 | **是** |
 | 完成 | — | 否 | 是 |
 
 ### 事件 / 命令
@@ -217,10 +210,10 @@ flowchart TB
 |------|------|
 | `album_scan(root, force?)` | dirty/force → discover 或 load_groups；按需起 pipeline（出图尺寸用编译期常量） |
 | 同步入库 `enqueue_thumbs_from_sync` | iCloud/QQ 落盘后**仅静默** upsert `media.db`（origin/时间）；**不**入 pending、**不**启出图；用户点刷新 `album_scan` 再挂列表并出图 |
-| `album_cancel_scan` | 取消 pipeline（离页）；force 全扫由内部 cancel |
+| `album_cancel_scan` | 取消 pipeline（真正卸载页）；force 全扫由内部 cancel。keep-alive 切走不取消 |
 | `album_get/save_settings` | `rootDir`；改 root 会强制下次全扫 |
-| `album_ensure_playback` | 播放缓存未命中时的兜底；命中则不再探测。需要转码时顺带把分辨率落库 |
-| `album_nudge_playback` | 查看器邻项插到预热队首；预热进行中由扫描循环消化 |
+| `album_ensure_playback` | 打开灯箱时的主路径：缓存未命中则转码或写可播结论。需要转码时顺带把分辨率落库 |
+| `album_nudge_playback` | 查看器邻项提前准备播放代理 |
 | `album_delete_local` | 原媒体回收站；缓存永久删；清 media.db；不碰 sync |
 | `album_find_local_duplicates` | media.origin* 正本 vs 其它副本 |
 
@@ -243,8 +236,9 @@ hash ← stem + modified + size
 |------|-------|------|
 | mount 且 dirty/首次/root 变 | false | discover（含清孤儿缓存） |
 | mount 且干净 | false | load_groups |
+| keep-alive 回相册 | false | 同 mount：dirty/root 变则 discover，否则 load_groups；已有列表时静默更新，不重置滚动 |
 | 刷新 / 重试 | **true** | discover |
-| watcher 2s | — | 只置 dirty，等下次刷新 |
+| watcher 2s | — | 只置 dirty，等下次进入或刷新 |
 | 设置改 rootDir | — | dirty + 清空 last_root |
 
 ---
@@ -262,13 +256,13 @@ hash ← stem + modified + size
 ### pipeline（目标）
 
 1. 跳过 `fail_count ≥ 2`。  
-2. 收集缺 thumb / HEIC 缺 preview；**无缺口且 meta/尺寸/播放结论均齐 → 整段早退**。  
+2. 收集缺 thumb / HEIC 缺 preview；**无缺口且 meta/尺寸/时长均齐 → 整段早退**。  
 3. 并行②：小图与 HEIC 分池。HEIC 常态最多 2 路（可用内存 &lt; 2GB 时 1 路）；两边同时跑时小图池最多 2。视频抽帧**不写**海报尺寸。栅格超过约 8MP 边解边缩，不超过则进程内解码。  
 4. ③ 限并发（约 4）仅补时间/机型；图尺寸走文件头，HEIC 用预览 JPEG。  
-5. ④ 预热实况 MOV 与缺结论的普通视频。全局转码槽常态 2、内存吃紧 1；同一输出单飞；单进程 `-threads 2`。最长边 &gt; 3840 才收到 3840，CRF 23 / `veryfast` 不变。H.264 非 MOV 把源路径写入 `playback_path`。转码失败同样 `fail_count++`。  
-6. 打开时缓存命中直接返回。未命中才 `ensure_playback`（日志 + 至多一次探测）。  
+5. ④ 不进扫描：打开灯箱才转实况 MOV 与 HEVC。全局转码槽常态 2、内存吃紧 1；同一输出单飞；单进程 `-threads 2`。最长边 &gt; 3840 才收到 3840，CRF 23 / `veryfast` 不变。H.264 非 MOV 把源路径写入 `playback_path`。转码失败同样 `fail_count++`。  
+6. 打开时缓存命中直接返回。未命中才 `ensure_playback`。  
 7. 写副作用前校验 `pipeline_epoch`。
-8. **分阶段小批量落库**（`scanner.rs` 常量）：② thumb **8**、③ meta **16** / 尺寸 **32** / 探测 **12**、④ 播放代理每段 **8** 条转码后 flush；取消/刷新前 flush 缓冲，刷新后只排 `media.db` 仍缺的项。
+8. **分阶段小批量落库**（`scanner.rs` 常量）：② thumb **8**、③ meta **16** / 尺寸 **32** / 探测 **12**；取消/刷新前 flush 缓冲，刷新后只排 `media.db` 仍缺的项。
 
 ### 清理重复下载
 
@@ -300,16 +294,16 @@ hash ← stem + modified + size
 | 开发 | `pnpm run cs:ffmpeg-fetch` |
 | HEIC | **不加 `-map`**；直接写最终 `_full.jpg`（不经临时 JPEG 再编码）；超时 60s；失败回退 WIC |
 | 视频首帧 | `-ss 0` 在 `-i` 前，管道出 1 帧 JPEG（**不作**正式分辨率） |
-| 视频分辨率 | 时长回填或打开兜底时 `ffmpeg -i` 解析 stderr 取 codec、宽高、时长；可播结论已入库则打开不再探测 |
-| 播放代理 | HEVC/MOV → H.264 `_play.mp4`；扫描期预热。全局最多 2 路，同一文件单飞。最长边 &gt; 3840 才缩小 |
+| 视频分辨率 | 时长回填或打开灯箱时 `ffmpeg -i` 解析 stderr 取 codec、宽高、时长；可播结论已入库则打开不再探测 |
+| 播放代理 | HEVC/MOV → H.264 `_play.mp4`；打开灯箱时生成。全局最多 2 路，同一文件单飞。最长边 &gt; 3840 才缩小 |
 
 ### Viewer
 
 | kind | 画面 | 播放 |
 |------|------|------|
 | image | path；HEIC→previewPath | — |
-| video | 转码未完成时先出 thumb | 优先 `playbackPath`；否则 `ensure_playback` |
-| livephoto | still（HEIC→preview） | **优先 playbackPath**；否则兜底转码 |
+| video | 转码未完成时先出 thumb | 优先 `playbackPath`；否则打开时 `ensure_playback` |
+| livephoto | still（HEIC→preview） | **优先 playbackPath**；否则打开时转码 |
 
 键盘：`Esc` / `←` `→`；范围 = 当前扁平列表。
 
@@ -323,7 +317,7 @@ hash ← stem + modified + size
 | HEIC 空白 | 等 preview；或清缓存重扫 |
 | HEIC 只有 512×512 | 清 `thumbs/` 与 `previewCache` 后重扫 |
 | 视频分辨率不准 | 确认已走 ffmpeg 探测，非海报尺寸 |
-| Live / HEVC 打开仍转圈 | 查 `playback_path` 是否已写入且文件非空；邻项 nudge 只加速，全库预热才是主路径 |
+| Live / HEVC 打开仍转圈 | 首次打开会转码，等 `playback_path` 写入且文件非空；邻项 nudge 只提前准备前后张 |
 | 文件数不对 / 改文件不更新 | force 刷新 |
 | db 与缓存不一致 | 同时删 `thumbs/` + `previewCache/` + `media.db` |
 

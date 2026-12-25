@@ -1,6 +1,6 @@
 /**
  * iCloud 统一任务状态
- * 职责：批量下载 / 删云 / 刷新 catalog 单任务模型；下载仅走勾选子集入队
+ * 职责：批量下载 / 删云 / 刷新 catalog 单任务模型；下载可走勾选子集或全量 cloud_only
  * 适用：IcloudSyncFab · IcloudSyncFooter · IcloudSyncAuthPanel（登录后回调）
  * @note 业务层会话失效（含 need_2fa）：完整 logout 回登录面板；不在业务页承接输码
  */
@@ -477,12 +477,13 @@ function _useIcloudSyncJob() {
   }
 
   /**
-   * 意图先行：勾选子集入队下载（不 re-catalog）
+   * 启动下载任务（不 re-catalog）
+   * @param assetIds 有值=勾选子集；省略=当前账号全部 cloud_only
    * @returns 是否成功启动任务
    */
-  async function onStartSelected(assetIds: string[]): Promise<boolean> {
+  async function startDownloadJob(assetIds?: string[]): Promise<boolean> {
     if (starting.value || refreshingCatalog.value || hasIncompleteTask.value) return false;
-    if (assetIds.length === 0) return false;
+    if (assetIds && assetIds.length === 0) return false;
     starting.value = true;
     try {
       const check = await validateIcloudSyncReady();
@@ -490,7 +491,7 @@ function _useIcloudSyncJob() {
         $feedback.message.error(check.message);
         return false;
       }
-      const result = await startIcloudSyncJob("library", assetIds);
+      const result = await startIcloudSyncJob("library", assetIds?.length ? assetIds : null);
       storeJobId(result.jobId);
       taskType.value = "sync";
       jobStatus.value = "pending";
@@ -506,6 +507,22 @@ function _useIcloudSyncJob() {
     } finally {
       starting.value = false;
     }
+  }
+
+  /**
+   * 勾选子集入队下载
+   * @returns 是否成功启动任务
+   */
+  async function onStartSelected(assetIds: string[]): Promise<boolean> {
+    return startDownloadJob(assetIds);
+  }
+
+  /**
+   * 开始同步：当前账号全部可下载项入队（不受列表筛选/勾选影响）
+   * @returns 是否成功启动任务
+   */
+  async function onStartAll(): Promise<boolean> {
+    return startDownloadJob();
   }
 
   async function bindActiveTask(jobId: number) {
@@ -665,6 +682,7 @@ function _useIcloudSyncJob() {
     onRefreshCatalog,
     clearActiveJob,
     onStartSelected,
+    onStartAll,
     hydrateFromStorage,
     loadAccountContext,
     refreshAccountSettings,

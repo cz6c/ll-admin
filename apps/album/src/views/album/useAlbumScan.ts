@@ -2,6 +2,7 @@
  * 相册磁盘扫描与进度
  * 职责：scan 重入排队、album_scan invoke、进度事件写回、缩略图就绪写回 pathIndex
  * 适用：album/index.vue；年份窗口重置由调用方 onScanComplete 接线
+ * keep-alive 回前台可传 keepView，避免清空已展示列表
  */
 import { diagError, invokeLogged as invoke } from "@/utils/diag";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -52,7 +53,7 @@ export function useAlbumScan(options: UseAlbumScanOptions) {
 
   const scanProgressPercent = computed(() => {
     const { phase, done, total } = scanProgress.value;
-    if ((phase === "thumbnails" || phase === "live-proxy") && total > 0) {
+    if (phase === "thumbnails" && total > 0) {
       return Math.min(100, Math.round((done / total) * 100));
     }
     if (phase === "discover" && scanProgress.value.total > 0) {
@@ -63,9 +64,6 @@ export function useAlbumScan(options: UseAlbumScanOptions) {
 
   const scanProgressLabel = computed(() => {
     const { phase, done, total } = scanProgress.value;
-    if (phase === "live-proxy" && total > 0) {
-      return `组装实况文件 ${done} / ${total}`;
-    }
     if (phase === "thumbnails" && total > 0) {
       return `加载文件 ${done} / ${total}`;
     }
@@ -75,11 +73,9 @@ export function useAlbumScan(options: UseAlbumScanOptions) {
     return "扫描中...";
   });
 
-  const thumbsGenerating = computed(
-    () => (scanProgress.value.phase === "thumbnails" || scanProgress.value.phase === "live-proxy") && scanProgress.value.total > scanProgress.value.done
-  );
+  const thumbsGenerating = computed(() => scanProgress.value.phase === "thumbnails" && scanProgress.value.total > scanProgress.value.done);
 
-  /** 全页 loading 进度条：仅缩略图生成等慢过程；discover / live-proxy 不挡宫格 */
+  /** 全页 loading 进度条：仅缩略图生成等慢过程；discover 不挡宫格 */
   const showFullPageScanProgress = computed(() => scanProgress.value.phase === "thumbnails" && scanProgress.value.total > 0);
 
   function applyThumbReady(payload: AlbumThumbReadyPayload) {
@@ -104,50 +100,71 @@ export function useAlbumScan(options: UseAlbumScanOptions) {
   let scanPromise: Promise<void> | null = null;
   let scanQueued = false;
   let scanQueuedForce = false;
+  /** 排队里只要有一次要求保留画面，且没有 force，才静默扫 */
+  let scanQueuedKeepView = false;
 
   /**
    * 触发扫描；进行中则合并排队（force 取并）
    * @param force true 强制全量 WalkDir
+   * @param keepView true 且当前已有列表时：不清空宫格、不走全页 loading、不重置年份窗口/滚动
    */
-  function scan(force = false) {
+  function scan(force = false, keepView = false) {
     if (scanPromise) {
       scanQueued = true;
       scanQueuedForce = scanQueuedForce || force;
+      // 用户点了刷新就按全页扫描处理，避免静默扫把强制刷新吞掉
+      scanQueuedKeepView = scanQueuedForce ? false : scanQueuedKeepView || keepView;
       return scanPromise;
     }
     scanQueuedForce = force;
+    scanQueuedKeepView = keepView && !force;
     const nextForce = scanQueuedForce;
+    const nextKeepView = scanQueuedKeepView && !nextForce;
     scanQueuedForce = false;
-    scanPromise = doScan(nextForce).finally(() => {
+    scanQueuedKeepView = false;
+    scanPromise = doScan(nextForce, nextKeepView).finally(() => {
       scanPromise = null;
       if (scanQueued) {
         scanQueued = false;
         const qf = scanQueuedForce;
+        const qk = scanQueuedKeepView;
         scanQueuedForce = false;
-        void scan(qf);
+        scanQueuedKeepView = false;
+        void scan(qf, qk);
       }
     });
     return scanPromise;
   }
 
-  async function doScan(force: boolean) {
+  async function doScan(force: boolean, keepView: boolean) {
     if (!rootDir.value) return;
-    loading.value = true;
-    error.value = "";
-    groups.value = [];
-    previewFailWarned = false;
-    scanProgress.value = { phase: "discover", done: 0, total: 0 };
+    // keep-alive 回前台：已有列表时不要拆掉滚动容器，否则位置和已挂年份都会丢
+    const silent = keepView && groups.value.length > 0;
+    if (!silent) {
+      loading.value = true;
+      error.value = "";
+      groups.value = [];
+      previewFailWarned = false;
+      scanProgress.value = { phase: "discover", done: 0, total: 0 };
+    } else {
+      error.value = "";
+    }
     try {
       const result = await invoke<MediaGroup[]>("album_scan", {
         root: rootDir.value,
         force
       });
       groups.value = result;
-      onScanComplete();
+      if (!silent) onScanComplete();
     } catch (e: unknown) {
-      error.value = typeof e === "string" ? e : "扫描失败";
+      const message = typeof e === "string" ? e : "扫描失败";
+      if (silent) {
+        diagError("album.scan: keep-alive rescan failed: " + message);
+      } else {
+        error.value = message;
+      }
     } finally {
-      loading.value = false;
+      if (!silent) loading.value = false;
     }
   }
 

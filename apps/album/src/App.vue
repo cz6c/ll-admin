@@ -77,7 +77,8 @@ function resolveAppNavigate(raw: string): string {
  */
 function syncCsOverlayOffset() {
   const barH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--cs-shell-bar-height")) || 34;
-  message.config({ top: barH + 8 });
+  // ant-design-vue 4.2 的 message.config.top 类型是 string；notification 仍接受 number
+  message.config({ top: `${barH + 8}px` });
   notification.config({ top: barH + 24 });
 }
 

@@ -10,6 +10,18 @@ import type { ModalFuncProps } from "ant-design-vue";
 type ModalStaticFn = (props: ModalFuncProps) => ReturnType<typeof Modal.confirm>;
 
 /**
+ * Modal 静态方法在类型上是 readonly，运行时对象仍可改写。
+ * 这里收窄成可写映射，才能包一层默认 centered。
+ */
+type WritableModalStatic = {
+  confirm: ModalStaticFn;
+  info: ModalStaticFn;
+  success: ModalStaticFn;
+  error: ModalStaticFn;
+  warning: ModalStaticFn;
+};
+
+/**
  * 为 Modal 静态方法补默认 centered（不影响调用方显式传入 false）
  */
 function withCenteredDefault(fn: ModalStaticFn): ModalStaticFn {
@@ -25,9 +37,10 @@ export function setupAntdDefaults() {
   }
 
   // Modal.confirm / info / success / error / warning 默认居中
-  Modal.confirm = withCenteredDefault(Modal.confirm);
-  Modal.info = withCenteredDefault(Modal.info);
-  Modal.success = withCenteredDefault(Modal.success);
-  Modal.error = withCenteredDefault(Modal.error);
-  Modal.warning = withCenteredDefault(Modal.warning);
+  const modalStatic = Modal as unknown as WritableModalStatic;
+  modalStatic.confirm = withCenteredDefault(Modal.confirm);
+  modalStatic.info = withCenteredDefault(Modal.info);
+  modalStatic.success = withCenteredDefault(Modal.success);
+  modalStatic.error = withCenteredDefault(Modal.error);
+  modalStatic.warning = withCenteredDefault(Modal.warning);
 }

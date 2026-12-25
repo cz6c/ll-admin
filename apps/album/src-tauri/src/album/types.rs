@@ -149,7 +149,7 @@ pub struct MediaGroup {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumScanProgressPayload {
-  /// `discover`：遍历文件；`thumbnails`：生成缩略图；`live-proxy`：实况预热
+  /// `discover`：遍历文件；`thumbnails`：生成缩略图
   pub phase: String,
   pub done: u32,
   pub total: u32,

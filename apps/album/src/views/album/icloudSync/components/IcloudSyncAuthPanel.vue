@@ -1,6 +1,6 @@
 <!--
   iCloud 下载 — Apple ID 登录面板（抽屉内嵌）
-  职责：凭据、2FA、「记住我」；账号前提 tip；根域固定中国大陆（cn）
+  职责：凭据、2FA、「记住我」；账号前提 tip；根域固定中国大陆（cn）；登录卡片在内容区居中
   主流程：密码直传 login 换 session；记住我按账号写钥匙串；accountBook 供 Apple ID 输入建议
   @note 面板回填只读 settings/钥匙串，不调 auth_state（探活见 hydrate / 写操作 ensure）
   @note 2FA 仅登录时推送一次；换码须点「重发验证码」，提交失败不自动再推
@@ -400,14 +400,27 @@ onBeforeUnmount(() => {
 
 <style scoped lang="scss">
 .auth-panel-spin {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
   height: 100%;
   overflow: auto;
 }
 
+.auth-panel-spin :deep(.ant-spin-container) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100%;
+}
+
 .auth-panel {
+  width: 100%;
   max-width: 400px;
   margin: 0 auto;
+  padding: 16px 0;
 }
 
 .prep-tips {

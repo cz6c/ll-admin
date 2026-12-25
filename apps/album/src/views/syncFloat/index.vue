@@ -1,6 +1,6 @@
 <!--
   桌面同步进度悬浮窗
-  职责：复用 SyncFabWave 展示下载 / 删云百分比；点击恢复主窗并打开 iCloud 主页
+  职责：复用 SyncFabWave 展示下载 / 删云百分比；点击恢复主窗并打开 iCloud 主页；未完成时进度球保持显示
   适用：独立 Tauri 窗口 label=sync-float；右键由 Rust 弹出系统原生菜单（不受 88×88 窗口裁剪）
 -->
 <script setup lang="ts">
@@ -101,21 +101,21 @@ async function hydrate() {
   }
 }
 
-async function openIcloudAndHide() {
+/** 点击进度球：Rust 侧恢复主窗；仅任务完成后才隐藏进度球 */
+async function openIcloudFromFloat() {
   try {
-    await emitTo("main", "app:navigate", "icloud");
+    await invoke("sync_float_open_icloud");
   } catch {
-    /* 主窗未就绪时仍尝试聚焦 */
-  }
-  try {
-    await invoke("sync_float_focus_main");
-  } catch {
-    /* ignore */
-  }
-  try {
-    await invoke("sync_float_hide");
-  } catch {
-    /* ignore */
+    try {
+      await emitTo("main", "app:navigate", "icloud");
+    } catch {
+      /* 主窗未就绪时仍尝试聚焦 */
+    }
+    try {
+      await invoke("sync_float_focus_main");
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -146,7 +146,7 @@ function onPointerUp(ev: PointerEvent) {
   pointerStart = null;
   dragStarted = false;
   if (!start || dragged) return;
-  void openIcloudAndHide();
+  void openIcloudFromFloat();
 }
 
 function onPointerCancel() {

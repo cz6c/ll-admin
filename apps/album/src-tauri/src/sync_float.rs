@@ -1,10 +1,10 @@
 //! 桌面同步进度悬浮窗
-//! 职责：下载 / 删云开始时在桌面右下角显示独立小窗；完成与暂停后保持显示，直到用户点击隐藏
+//! 职责：下载 / 删云开始时在桌面右下角显示独立小窗；进行中点击只唤起主窗，完成后点击才隐藏
 //! 适用：云相册备份助手主进程；未激活时不创建
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,16 @@ struct FloatPos {
 static DISMISSED: Mutex<Option<FloatTaskKey>> = Mutex::new(None);
 static ACTIVE: Mutex<Option<FloatTaskKey>> = Mutex::new(None);
 static DELETE_GEN: AtomicU64 = AtomicU64::new(1);
+/// 当前任务是否已结束。进行中点击进度球只恢复主窗，结束后再点才隐藏。
+static TASK_FINISHED: AtomicBool = AtomicBool::new(false);
+
+fn set_task_finished(finished: bool) {
+  TASK_FINISHED.store(finished, Ordering::SeqCst);
+}
+
+fn is_task_finished() -> bool {
+  TASK_FINISHED.load(Ordering::SeqCst)
+}
 
 fn pos_path(app: &AppHandle) -> Result<PathBuf, String> {
   let base = app
@@ -127,6 +137,8 @@ pub fn on_job_status(app: &AppHandle, payload: &IcloudSyncJobStatusResult) {
       let key = FloatTaskKey::Sync {
         job_id: payload.job_id,
       };
+      // 仅 done 视为完成；失败/暂停仍算未完成，点击进度球不能把球收掉
+      set_task_finished(payload.status == JobStatus::Done);
       let _ = show_for(app, key);
     }
     JobStatus::Cataloging => {}
@@ -137,6 +149,7 @@ pub fn on_job_status(app: &AppHandle, payload: &IcloudSyncJobStatusResult) {
 pub fn on_cloud_delete_start(app: &AppHandle) -> u64 {
   let gen = DELETE_GEN.fetch_add(1, Ordering::SeqCst);
   let key = FloatTaskKey::CloudDelete { gen };
+  set_task_finished(false);
   let _ = show_for(app, key);
   gen
 }
@@ -144,6 +157,7 @@ pub fn on_cloud_delete_start(app: &AppHandle) -> u64 {
 /// 删云结束：保持窗口，由前端根据最后一次进度展示结果；本次删云已被用户隐藏则不再显示
 pub fn on_cloud_delete_finished(app: &AppHandle, _failed: u32) {
   if let Some(key @ FloatTaskKey::CloudDelete { .. }) = active_key() {
+    set_task_finished(true);
     let _ = show_for(app, key);
   }
 }
@@ -182,7 +196,7 @@ fn show_for(app: &AppHandle, key: FloatTaskKey) -> Result<(), String> {
       let _ = win.set_always_on_top(true);
       let _ = win.set_ignore_cursor_events(false);
       win.on_menu_event(|window, event| match event.id().as_ref() {
-        MENU_OPEN_ICLOUD => open_icloud_and_hide(window.app_handle()),
+        MENU_OPEN_ICLOUD => open_icloud_from_float(window.app_handle()),
         MENU_HIDE => {
           let _ = hide_float(window.app_handle());
         }
@@ -232,16 +246,27 @@ fn focus_main(app: &AppHandle) {
   }
 }
 
-fn open_icloud_and_hide(app: &AppHandle) {
+/// 点击进度球：恢复主窗并打开 iCloud 页。
+/// 下载/删云未完成时保留进度球，避免用户回到主窗后看不到后台进度。
+fn open_icloud_from_float(app: &AppHandle) {
   focus_main(app);
   let _ = app.emit_to("main", "app:navigate", "icloud");
-  let _ = hide_float(app);
+  if is_task_finished() {
+    let _ = hide_float(app);
+  }
 }
 
 /// 隐藏悬浮球（仅对当前任务生效；新任务会再次显示）
 #[tauri::command]
 pub fn sync_float_hide(app: AppHandle) -> Result<(), String> {
   hide_float(&app)
+}
+
+/// 进度球点击 / 右键「打开 iCloud」：唤起主窗；仅任务完成后隐藏进度球
+#[tauri::command]
+pub fn sync_float_open_icloud(app: AppHandle) -> Result<(), String> {
+  open_icloud_from_float(&app);
+  Ok(())
 }
 
 /// 把主窗口从托盘 / 最小化恢复到前台

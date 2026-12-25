@@ -1,9 +1,9 @@
 <!--
   iCloud 同步主页
-  职责：整页登录 / 云端列表 / 意图先行（下载/移除）；忙时底栏进度；桌面进度球由 Rust 控制
-  主流程：hydrate → 保存目录 → 登录 → 工具栏（批量下载 / 移除 + 早于某日筛选 + 文件名搜索 + 刷新）→ 列表；查看打开原图灯箱
-  意图：点功能 → 筛态 → checkbox/点行 → 再点执行；成功不自动退出；其它意图按钮禁用须先取消；删云失败项保留勾选
-  同步完成：底栏可去本地相册查看；有失败项时可按上次入队 id 重试（任务结束后失败行会回到待下载）
+  职责：整页登录 / 云端列表 / 先勾选再操作；忙时底栏进度；桌面进度球由 Rust 控制
+  主流程：hydrate → 保存目录 → 登录 → 工具栏（开始同步 / 批量下载 / 批量移除 + 早于某日筛选 + 文件名搜索 + 刷新）→ 列表；查看打开原图灯箱
+  操作：列表常驻勾选；批量下载/移除只处理勾选中符合状态的项；开始同步下载当前账号全部可下载项
+  同步完成：有失败项时可按上次入队 id 重试（任务结束后失败行会回到待下载）
   @note 方案 3：全量轻量元数据进内存；列表用 vxe-grid 虚拟滚动；列表不拉缩略图
 -->
 <script setup lang="ts">
@@ -16,7 +16,6 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import type { CloudSyncDeleteNormalizedResult } from "../cloudSync/cloudSyncDelete";
 import { useIcloudCloudDeleteRunner } from "../cloudSync/useCloudSyncDeleteRunner";
-import { useCloudSyncIntent } from "../cloudSync/useCloudSyncIntent";
 import { cloudStateLabel, cloudStateTagColor } from "../cloudSync/cloudSyncStateDisplay";
 import { loadIcloudSyncCloudList } from "./loadIcloudSyncCloudList";
 import type { VxeGridInstance, VxeGridPropTypes, VxeTableEvents } from "vxe-table";
@@ -27,7 +26,6 @@ import {
   isIcloudSessionAuthFailure,
   ICLOUD_SKIP_REASON_SHARED_OTHER_CONTRIBUTOR,
   ICLOUD_SYNC_CLOUD_DELETE_PROGRESS_EVENT,
-  type IcloudSyncCloudStateFilter,
   type IcloudSyncCloudStateSummary,
   type IcloudSyncDeleteAssetItem
 } from "@/api/icloudSync";
@@ -78,6 +76,7 @@ const {
   hasIncompleteTask,
   onRefreshCatalog,
   onStartSelected,
+  onStartAll,
   onLoggedIn,
   onLogoutAccount,
   hydrateFromStorage,
@@ -193,10 +192,9 @@ function clearCloudDrawerCache() {
   cloudSummary.value = null;
   loadingCloud.value = false;
   clearCloudSelection();
-  if (intent.value) exitIntent();
 }
 
-/** 从勾选中去掉指定 rowKey，不退出意图 */
+/** 从勾选中去掉指定 rowKey */
 function removeCloudSelectionKeys(keys: string[]) {
   if (keys.length === 0) return;
   const drop = new Set(keys);
@@ -230,41 +228,32 @@ const canManageCloudSpace = computed(() => {
   return true;
 });
 
-const {
-  intent,
-  selectMode,
-  downloadIntentLabel,
-  deleteIntentLabel,
-  guardManageAction: guardCloudManageAction,
-  enterIntent,
-  exitIntent
-} = useCloudSyncIntent({
-  canManage: canManageCloudSpace,
-  selectedCount: selectedCloudCount,
-  clearSelection: clearCloudSelection,
-  onAfterEnter: () => {
-    void refreshCloudAssets();
-  },
-  onAfterExit: () => {
-    void refreshCloudAssets();
-  }
-});
+/** 工具栏禁用提示（与既有任务互斥文案一致） */
+const TASK_BUSY_HINT = "有任务进行中，请等待完成后再操作";
 
-/** 意图筛选：idle=全部；下载=待下载；移除=已下载 */
-const cloudListState = computed<IcloudSyncCloudStateFilter>(() => {
-  if (intent.value === "download") return "cloud_only";
-  if (intent.value === "delete") return "synced";
-  return "all";
-});
+/** @returns 可继续操作时 true */
+function guardCloudManageAction(): boolean {
+  if (canManageCloudSpace.value) return true;
+  $feedback.message.warning(TASK_BUSY_HINT);
+  return false;
+}
 
-/** 当前意图下该行是否可勾选 */
-function canSelectCloudRow(row: CloudListDisplayRow): boolean {
-  if (!canManageCloudSpace.value || !intent.value) return false;
+/** 待下载 / 下载失败：可进入批量下载 */
+function isDownloadableCloudRow(row: CloudListDisplayRow): boolean {
   const state = cloudListDisplayState(row);
-  if (intent.value === "delete") return state === "synced";
-  // 下载意图：待下载；失败行若仍在列表（活跃 job 外通常已回 cloud_only）也可勾
-  if (state === "sync_skipped") return false;
   return state === "cloud_only" || state === "download_failed";
+}
+
+/** 已下载到本地：可从 iCloud 移除 */
+function isRemovableCloudRow(row: CloudListDisplayRow): boolean {
+  return cloudListDisplayState(row) === "synced";
+}
+
+/** 列表常驻勾选：空闲时可勾待下载、失败或已下载；跳过项不可勾 */
+function canSelectCloudRow(row: CloudListDisplayRow): boolean {
+  if (!canManageCloudSpace.value) return false;
+  if (cloudListDisplayState(row) === "sync_skipped") return false;
+  return isDownloadableCloudRow(row) || isRemovableCloudRow(row);
 }
 
 function isCloudRowSelected(row: CloudListDisplayRow): boolean {
@@ -284,17 +273,13 @@ function toggleCloudRowSelect(row: CloudListDisplayRow) {
   cloudSelectedRowsByKey.value = nextMap;
 }
 
-/** 意图内快捷全选文案（download=待下载；delete=已下载） */
-const selectAllIntentLabel = computed(() => (intent.value === "delete" ? "全选已下载" : intent.value === "download" ? "全选待下载" : "全选"));
-
 /**
- * 勾选当前列表中全部符合意图的可选项（列表已按 cloudListState 筛过，仍过 canSelectCloudRow）
+ * 勾选当前列表中全部可操作项（待下载 / 失败 / 已下载）
  */
-function selectAllCloudRowsForIntent() {
-  if (!intent.value) return;
+function selectAllCloudRows() {
   const eligible = cloudRows.value.filter(canSelectCloudRow);
   if (eligible.length === 0) {
-    $feedback.message.info(intent.value === "delete" ? "当前没有可移除的已下载项" : "当前没有可下载的待下载项");
+    $feedback.message.info("当前没有可勾选的项");
     return;
   }
   const nextMap = new Map<string, CloudListDisplayRow>();
@@ -319,12 +304,12 @@ function closeCloudPreview() {
   previewIndex.value = null;
 }
 
-/** 意图内点行或 checkbox 切换勾选；查看按钮单独开灯箱 */
+/** 点行或 checkbox 切换勾选；查看按钮单独开灯箱 */
 function onCloudCellClick(row: CloudListDisplayRow) {
-  if (!intent.value) return;
+  if (!canManageCloudSpace.value) return;
   if (!canSelectCloudRow(row)) {
     const skipHint = cloudListDisplayState(row) === "sync_skipped" ? "已标记跳过下载，不可勾选" : "";
-    $feedback.message.info(skipHint || (intent.value === "delete" ? "仅已下载到本地的项可勾选移除" : "仅待下载项可勾选下载"));
+    $feedback.message.info(skipHint || "仅待下载、下载失败或已下载到本地的项可勾选");
     return;
   }
   toggleCloudRowSelect(row);
@@ -366,7 +351,6 @@ watch(cloudTableHeight, h => {
 });
 
 function cloudRowClassName({ row }: { row: CloudListDisplayRow }): string {
-  if (!selectMode.value) return "";
   return isCloudRowSelected(row) ? "is-cloud-selected" : "";
 }
 
@@ -384,7 +368,7 @@ let syncingCloudCheckbox = false;
  */
 async function syncCloudCheckboxRows() {
   const table = cloudTableRef.value;
-  if (!table || !selectMode.value) return;
+  if (!table) return;
   syncingCloudCheckbox = true;
   try {
     await table.clearCheckboxRow();
@@ -395,7 +379,7 @@ async function syncCloudCheckboxRows() {
 }
 
 watch(
-  () => [selectMode.value, cloudRows.value, cloudSelectedKeys.value.join("|"), cloudTableHeight.value] as const,
+  () => [cloudRows.value, cloudSelectedKeys.value.join("|"), cloudTableHeight.value] as const,
   () => {
     void nextTick(() => syncCloudCheckboxRows());
   }
@@ -403,7 +387,7 @@ watch(
 
 /** 行 checkbox：不可选项回写禁用态；可选项与点行同一套 toggle */
 const onCloudCheckboxChange: VxeTableEvents.CheckboxChange<CloudListDisplayRow> = ({ row, checked }) => {
-  if (syncingCloudCheckbox || !selectMode.value) return;
+  if (syncingCloudCheckbox) return;
   if (!canSelectCloudRow(row)) {
     void nextTick(() => syncCloudCheckboxRows());
     return;
@@ -413,12 +397,12 @@ const onCloudCheckboxChange: VxeTableEvents.CheckboxChange<CloudListDisplayRow> 
 };
 
 /**
- * 表头全选：勾上当前意图可选项；取消则清空勾选
+ * 表头全选：勾上当前列表可选项；取消则清空勾选
  * @note 无可选项时 selectAll 只提示不改 key，必须回写表头，避免停在勾上
  */
 const onCloudCheckboxAll: VxeTableEvents.CheckboxAll<CloudListDisplayRow> = ({ checked }) => {
-  if (syncingCloudCheckbox || !selectMode.value) return;
-  if (checked) selectAllCloudRowsForIntent();
+  if (syncingCloudCheckbox) return;
+  if (checked) selectAllCloudRows();
   else clearCloudSelection();
   void nextTick(() => syncCloudCheckboxRows());
 };
@@ -436,8 +420,7 @@ const cloudCheckboxConfig = { highlight: true, checkMethod: cloudCheckboxCheckMe
  * @note vxe-grid 不接管 vxe-column 子节点，列改为配置声明，单元格内容走命名插槽
  */
 const cloudGridColumns = computed<VxeGridPropTypes.Columns<CloudListDisplayRow>>(() => {
-  const columns: VxeGridPropTypes.Columns<CloudListDisplayRow> = [];
-  if (selectMode.value) columns.push({ type: "checkbox", width: 48, align: "center", headerAlign: "center" });
+  const columns: VxeGridPropTypes.Columns<CloudListDisplayRow> = [{ type: "checkbox", width: 48, align: "center", headerAlign: "center" }];
   columns.push(
     { field: "displayFilename", title: "名称", minWidth: 140, slots: { default: "cloudFilename" } },
     { field: "catalogScope", title: "来源", width: 88, slots: { default: "cloudScope" } },
@@ -478,8 +461,6 @@ function cloudScopeTitle(row: CloudListDisplayRow): string {
   if (row.isShared) return "iCloud 共享图库";
   return "iCloud 个人图库";
 }
-/** 工具栏禁用提示（与 useCloudSyncIntent 默认文案一致） */
-const TASK_BUSY_HINT = "有任务进行中，请等待完成后再操作";
 
 /** 工具栏：目录 lastCatalogAt 展示（catalog 进行中则覆盖为进行中文案） */
 const cloudToolbarCatalogHint = computed(() => {
@@ -503,36 +484,109 @@ function onRefreshCatalogClick() {
   void onRefreshCatalog();
 }
 
-/** 意图先行：下载 — 首次进入筛选；再次点击执行子集入队 */
-async function onDownloadIntentClick() {
+/** 有可下载数据时才显示「开始同步」；数量取账号汇总，不受当前筛选影响 */
+const downloadableCount = computed(() => cloudSummary.value?.cloudOnly ?? 0);
+const showStartSync = computed(() => downloadableCount.value > 0);
+
+/**
+ * 拉取当前账号全部待下载 assetId，供开始同步后的失败重试
+ * @note 不带文件名/日期筛选，与全量入队口径一致
+ */
+async function collectAccountDownloadableIds(): Promise<string[]> {
+  const ids: string[] = [];
+  let offset = 0;
+  let total = Number.POSITIVE_INFINITY;
+  while (offset < total) {
+    const list = await loadIcloudSyncCloudList({
+      offset,
+      limit: CLOUD_META_CHUNK,
+      cloudState: "cloud_only",
+      checkLocalFile: false
+    });
+    total = list.total;
+    ids.push(...list.items.map(item => item.assetId));
+    if (list.items.length === 0) break;
+    offset += list.items.length;
+    if (offset > 100_000) break;
+  }
+  return ids;
+}
+
+/** 开始同步：确认后下载当前账号全部可下载项 */
+async function onStartSyncClick() {
   if (!guardCloudManageAction()) return;
-  if (intent.value !== "download") {
-    enterIntent("download");
+  if (downloadableCount.value <= 0) {
+    $feedback.message.warning("当前没有可下载的内容");
     return;
   }
+  try {
+    await $feedback.confirm(`将下载当前账号全部 ${downloadableCount.value} 项可下载内容，不受当前筛选和勾选影响。`, {
+      title: "开始同步",
+      okText: "开始同步",
+      okType: "primary"
+    });
+  } catch {
+    return;
+  }
+  let ids: string[] = [];
+  try {
+    ids = await collectAccountDownloadableIds();
+  } catch {
+    /* 收集失败仍走全量入队；重试名单可在下次勾选下载时再记 */
+  }
+  const ok = await onStartAll();
+  if (ok) {
+    if (ids.length > 0) rememberLastDownloadAssetIds(ids);
+    footerSessionActive.value = true;
+    clearCloudSelection();
+    void refreshCloudAssets();
+  }
+}
+
+/** 批量下载：只处理勾选里的待下载 / 失败项 */
+async function onBatchDownloadClick() {
+  if (!guardCloudManageAction()) return;
   if (selectedCloudCount.value === 0) {
     $feedback.message.warning("请先勾选要下载的照片");
     return;
   }
   const selected = selectedCloudRows();
-  const ids = selected.map(r => r.assetId);
-  const keys = selected.map(r => r.rowKey);
+  const eligible = selected.filter(isDownloadableCloudRow);
+  if (eligible.length === 0) {
+    $feedback.message.warning("当前勾选里没有可下载项");
+    return;
+  }
+  const skipped = selected.length - eligible.length;
+  if (skipped > 0) {
+    $feedback.message.info(`已跳过 ${skipped} 项不可下载的勾选`);
+  }
+  const ids = eligible.map(r => r.assetId);
+  const keys = eligible.map(r => r.rowKey);
   const ok = await onStartSelected(ids);
   if (ok) {
     rememberLastDownloadAssetIds(ids);
     footerSessionActive.value = true;
-    // 已入队项移出勾选，保留下载意图，便于继续挑下一批（任务占用时执行仍会被挡）
     removeCloudSelectionKeys(keys);
     void refreshCloudAssets();
   }
 }
 
-/** 意图先行：移除 — 首次进入筛选；再次点击走删云确认 */
-function onDeleteIntentClick() {
+/** 批量移除：只处理勾选里已下载到本地的项 */
+function onBatchDeleteClick() {
   if (!guardCloudManageAction()) return;
-  if (intent.value !== "delete") {
-    enterIntent("delete");
+  if (selectedCloudCount.value === 0) {
+    $feedback.message.warning("请先勾选要从 iCloud 移除的照片（须已下载到本地）");
     return;
+  }
+  const selected = selectedCloudRows();
+  const eligible = selected.filter(isRemovableCloudRow);
+  if (eligible.length === 0) {
+    $feedback.message.warning("当前勾选里没有可移除项（须已下载到本地）");
+    return;
+  }
+  const skipped = selected.length - eligible.length;
+  if (skipped > 0) {
+    $feedback.message.info(`已跳过 ${skipped} 项不可移除的勾选`);
   }
   confirmDeleteCloud();
 }
@@ -572,7 +626,7 @@ async function fetchAllCloudMeta(): Promise<CloudListDisplayRow[]> {
     const list = await loadIcloudSyncCloudList({
       offset,
       limit: CLOUD_META_CHUNK,
-      cloudState: cloudListState.value,
+      cloudState: "all",
       filenameKeyword: filenameKeywordApplied.value,
       checkLocalFile: false
     });
@@ -601,7 +655,7 @@ async function refreshCloudAssets(opts?: { silent?: boolean }) {
     cloudSummary.value = summary;
     let rows = await fetchAllCloudMeta();
     const cutoff = captureBeforeDate.value;
-    // 浏览与批量意图共用同一时间筛；无法解析拍摄/排序时间的项在筛选开启时排除
+    // 浏览与批量操作共用同一时间筛；无法解析拍摄/排序时间的项在筛选开启时排除
     if (cutoff) {
       rows = rows.filter(row => isIcloudCaptureBeforeDay(row, cutoff.valueOf()));
     }
@@ -670,7 +724,7 @@ async function openDeleteConfirmModal(opts: { title: string; content: string; on
 /** 从 iCloud 移除所选（一次性；本机保留）；确认后交给进度弹窗执行 */
 function confirmDeleteCloud() {
   if (!guardCloudManageAction()) return;
-  const selected = selectedCloudRows().filter(row => row.cloudState === "synced");
+  const selected = selectedCloudRows().filter(isRemovableCloudRow);
   if (selected.length === 0) {
     $feedback.message.warning("请先勾选要从 iCloud 移除的照片（须已下载到本地）");
     return;
@@ -717,7 +771,7 @@ async function runIcloudCloudDelete(items: { assetId: string }[]): Promise<Cloud
   };
 }
 
-/** 删云结束：只保留未移除成功项的勾选（rowKey 即 assetId），再刷新列表；不退出意图 */
+/** 删云结束：只保留未移除成功项的勾选（rowKey 即 assetId），再刷新列表 */
 async function onCloudDeleteFinished(keepAssetIds: string[]) {
   const keep = new Set(keepAssetIds);
   const nextMap = new Map<string, CloudListDisplayRow>();
@@ -749,17 +803,6 @@ const cloudGridEmptyHint = computed(() => {
   return "当前筛选下暂无内容";
 });
 
-/** 意图态说明：先勾选再点一次按钮才执行 */
-const intentActionHint = computed(() => {
-  if (intent.value === "download") {
-    return selectedCloudCount.value === 0 ? "先勾选要下载的照片，再点一次「批量下载」" : `已选 ${selectedCloudCount.value} 项，再点「批量下载」开始`;
-  }
-  if (intent.value === "delete") {
-    return selectedCloudCount.value === 0 ? "先勾选已下载到本地的项，再点一次「批量移除」" : `已选 ${selectedCloudCount.value} 项，再点「批量移除」开始`;
-  }
-  return "";
-});
-
 const applyFilenameSearch = useDebounceFn(() => {
   filenameKeywordApplied.value = filenameKeyword.value.trim();
   void refreshCloudAssets();
@@ -772,11 +815,6 @@ watch(filenameKeyword, () => {
 watch(captureBeforeDate, () => {
   void refreshCloudAssets();
 });
-
-/** 同步结束后进入本地相册并切到宫格浏览 */
-async function onViewGalleryFromFooter() {
-  await router.push({ path: "/album/gallery", query: { view: "gallery" } });
-}
 
 /**
  * 重试上次下载里尚未落地的项
@@ -920,11 +958,7 @@ onDeactivated(() => {
     <a-result v-else-if="!rootDir" status="info" title="先选保存目录" class="state-panel">
       <template #subTitle>照片会保存到这个目录下的 iCloudSync。选好后在本页登录 iCloud 即可下载。</template>
       <template #extra>
-        <a-space>
-          <a-button type="primary" @click="pickAlbumRootFromEmpty">选择保存目录</a-button>
-          <a-button @click="openAlbumSettingsFromEmpty">更多设置</a-button>
-          <a-button @click="goLocalAlbum">本地相册</a-button>
-        </a-space>
+        <a-button type="primary" @click="pickAlbumRootFromEmpty">选择保存目录</a-button>
       </template>
     </a-result>
 
@@ -937,8 +971,8 @@ onDeactivated(() => {
             <a-button type="link" size="small" danger :loading="loggingOut" @click="onLogout">退出</a-button>
           </p>
         </div>
-        <a-space>
-          <a-button v-if="isLoggedIn" @click="syncSettingsOpen = true">同步设置</a-button>
+        <a-space v-if="isLoggedIn">
+          <a-button @click="syncSettingsOpen = true">同步设置</a-button>
           <a-button type="default" @click="goLocalAlbum">
             <template #icon>
               <CcIconifyIcon icon="ant-design:folder-open-outlined" width="16px" height="16px" />
@@ -948,11 +982,11 @@ onDeactivated(() => {
         </a-space>
       </header>
 
-      <div class="drawer-body">
+      <div class="drawer-body" :class="{ 'is-auth': !isLoggedIn }">
         <IcloudSyncAuthPanel v-if="!isLoggedIn" :active="authPanelActive" @logged-in="onLoggedIn" />
 
         <template v-else>
-          <div ref="cloudTableWrapRef" class="cloud-grid-wrap" :class="{ 'select-mode': selectMode }" :aria-busy="loadingCloud || isCataloging">
+          <div ref="cloudTableWrapRef" class="cloud-grid-wrap" :aria-busy="loadingCloud || isCataloging">
             <vxe-grid
               v-if="cloudTableHeight > 0"
               ref="cloudTableRef"
@@ -975,48 +1009,21 @@ onDeactivated(() => {
                   <div class="toolbar-actions">
                     <div class="toolbar-left">
                       <a-tooltip
-                        v-bind="
-                          !canManageCloudSpace
-                            ? { title: TASK_BUSY_HINT }
-                            : intent && intent !== 'download'
-                              ? { title: '请先取消当前操作' }
-                              : { title: '挑选待下载项后再下' }
-                        "
+                        v-if="showStartSync"
+                        v-bind="!canManageCloudSpace ? { title: TASK_BUSY_HINT } : { title: '下载当前账号全部可下载项' }"
                         placement="bottom"
                       >
-                        <a-button
-                          type="primary"
-                          :loading="starting && intent === 'download'"
-                          :disabled="!canManageCloudSpace || (!!intent && intent !== 'download')"
-                          @click="onDownloadIntentClick"
-                        >
-                          {{ downloadIntentLabel }}
-                        </a-button>
+                        <a-button type="primary" :loading="starting" :disabled="!canManageCloudSpace" @click="onStartSyncClick">开始同步</a-button>
+                      </a-tooltip>
+                      <a-tooltip v-bind="!canManageCloudSpace ? { title: TASK_BUSY_HINT } : { title: '下载已勾选的待下载项' }" placement="bottom">
+                        <a-button :loading="starting" :disabled="!canManageCloudSpace" @click="onBatchDownloadClick">批量下载</a-button>
                       </a-tooltip>
                       <a-tooltip
-                        v-bind="
-                          !canManageCloudSpace
-                            ? { title: TASK_BUSY_HINT }
-                            : intent && intent !== 'delete'
-                              ? { title: '请先取消当前操作' }
-                              : { title: '挑选已下载项后从 iCloud 移除' }
-                        "
+                        v-bind="!canManageCloudSpace ? { title: TASK_BUSY_HINT } : { title: '从 iCloud 移除已勾选且已下载到本地的项' }"
                         placement="bottom"
                       >
-                        <a-button
-                          danger
-                          :type="intent !== 'delete' ? 'default' : 'primary'"
-                          :loading="deletingCloud"
-                          :disabled="!canManageCloudSpace || (!!intent && intent !== 'delete')"
-                          @click="onDeleteIntentClick"
-                        >
-                          {{ deleteIntentLabel }}
-                        </a-button>
+                        <a-button danger :loading="deletingCloud" :disabled="!canManageCloudSpace" @click="onBatchDeleteClick">批量移除</a-button>
                       </a-tooltip>
-                      <a-tooltip v-if="intent" :title="intent === 'delete' ? '勾选列表中全部已下载项' : '勾选列表中全部待下载项'" placement="bottom">
-                        <a-button @click="selectAllCloudRowsForIntent">{{ selectAllIntentLabel }}</a-button>
-                      </a-tooltip>
-                      <a-button v-if="intent" @click="exitIntent">取消</a-button>
                     </div>
                     <div class="toolbar-right">
                       <a-date-picker
@@ -1047,7 +1054,6 @@ onDeactivated(() => {
                       </a-button>
                     </div>
                   </div>
-                  <p v-if="intentActionHint" class="toolbar-intent-hint">{{ intentActionHint }}</p>
                 </div>
               </template>
               <template #cloudFilename="{ row }">
@@ -1077,12 +1083,7 @@ onDeactivated(() => {
             </div>
           </div>
 
-          <IcloudSyncFooter
-            :session-active="footerSessionActive"
-            @dismiss="onDismissSyncFooter"
-            @view-gallery="onViewGalleryFromFooter"
-            @retry-failed="onRetryFailedDownloads"
-          />
+          <IcloudSyncFooter :session-active="footerSessionActive" @dismiss="onDismissSyncFooter" @retry-failed="onRetryFailedDownloads" />
         </template>
       </div>
       <IcloudOriginalViewer
@@ -1166,6 +1167,9 @@ onDeactivated(() => {
   overflow: hidden;
   gap: 16px;
 }
+.drawer-body.is-auth {
+  justify-content: center;
+}
 .cloud-toolbar {
   flex-shrink: 0;
   padding: 8px 12px;
@@ -1204,12 +1208,6 @@ onDeactivated(() => {
 }
 .toolbar-filename-search {
   width: 200px;
-}
-.toolbar-intent-hint {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--color-text-secondary);
 }
 .cloud-grid-wrap {
   flex: 1 1 0;

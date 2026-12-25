@@ -479,7 +479,7 @@ pub async fn album_resolve_duplicate_thumb(
     .map_err(|e| format!("任务失败: {e}"))?
 }
 
-/// 返回 WebView 可直接 `<video>` 播放的路径：H.264 等原生格式原样返回；HEVC 转 H.264 MP4 缓存
+/// 打开灯箱时准备可播放路径：H.264 等原生格式原样返回；HEVC/MOV 转 H.264 MP4 缓存
 /// 同时 ffmpeg 探测编码分辨率并写入 media.db（单独视频信息面板用）
 #[tauri::command]
 pub async fn album_ensure_playback(
@@ -637,13 +637,11 @@ fn prepare_playback(
   })
 }
 
-/// 把查看器邻项插到播放预热队首。扫描预热进行中由预热循环消化；否则后台补做
+/// 打开灯箱时把邻项推进播放准备队列，后台转码或记下可播结论
+/// @note 当前项由 `album_ensure_playback` 负责；邻项只提前做，失败不影响当前播放
 #[tauri::command]
 pub async fn album_nudge_playback(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
   ffmpeg::push_playback_nudge(&paths);
-  if ffmpeg::prewarm_is_active() {
-    return Ok(());
-  }
   tauri::async_runtime::spawn_blocking(move || {
     while let Some(path) = ffmpeg::pop_playback_nudge() {
       let _ = prepare_playback(app.clone(), path);

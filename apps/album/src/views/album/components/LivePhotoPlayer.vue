@@ -17,7 +17,7 @@ const props = withDefaults(
     videoPath: string;
     /** HEIC/HEIF 全尺寸解码 JPEG 缓存路径 */
     photoPreviewPath?: string;
-    /** 扫描预热的 H.264 代理；有则跳过打开时转码 */
+    /** 已生成的 H.264 代理；有则跳过打开时转码 */
     playbackPath?: string;
     /** 是否在静态帧左上角显示 Live 角标 */
     showBadge?: boolean;
@@ -30,7 +30,7 @@ defineOptions({ name: "LivePhotoPlayer" });
 const videoRef = ref<HTMLVideoElement | null>(null);
 const playing = ref(false);
 
-/** 已有代理则不再 invoke ensure（扫描期预热优先） */
+/** 已有代理则不再 invoke ensure */
 const preferredPlaybackSrc = computed(() => {
   const p = props.playbackPath?.trim();
   return p ? convertFileSrc(p) : "";
@@ -57,7 +57,7 @@ const photoSrc = computed(() => {
   return convertFileSrc(props.photoPath);
 });
 
-/** 实况 MOV：优先扫描预热代理，否则懒转码 */
+/** 实况 MOV：优先已有代理，否则打开时转码 */
 const videoSrc = computed(() => preferredPlaybackSrc.value || ensuredSrc.value);
 
 /** 开始播放 MOV（悬停/按下）；转码未完成时不发起播放 */

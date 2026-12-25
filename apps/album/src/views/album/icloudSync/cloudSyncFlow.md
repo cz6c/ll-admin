@@ -3,7 +3,7 @@
 > **产品目的：** iCloud 空间不够 → **单向同步到本地** → **显式删云腾空间** → 再 **同步到本地**，如此往复。  
 > **职责：** catalog 落库 → 可续传下载 → 抽屉云管理 → 用户显式删云。  
 > **页面：** `album/index.vue` + **`icloudSync/index.vue`** · `icloudSync/components/IcloudSyncFooter` · 双云共用 `album/cloudSync/`（`SyncJobFooter`、`useCloudSyncIntent` 等）· `useIcloudSyncJob`  
-> **UI：** 忙时底栏；意图先行「下载/移除」；列表四态 + 行内「查看」灯箱原图；`start_job` 可选 `assetIds`  
+> **UI：** 忙时底栏；先勾选再操作；有可下载项时显示「开始同步」；列表四态 + 行内「查看」灯箱原图；`start_job` 可选 `assetIds`  
 > **实现：** `src-tauri/src/icloud_sync/*` · sidecar · `api/icloudSync.ts`  
 > **前置：** Apple ID 已登录（[loginFlow](./loginFlow.md)）  
 > **不涉及：** `src-tauri/src/album/*`（相册纯本地）；**不做**双向冲突 / 上传 / 本地改动比对。
@@ -28,9 +28,9 @@ flowchart LR
 | 原则 | 含义 |
 |------|------|
 | 单向 | 只「云 → 本地」；不上传、不比对本地是否被改过 |
-| 单一拉取入口（UI） | 工具栏 **「同步到本地」** = catalog/diff → **全量**入队下载；**「刷新状态」** 只刷新不下载；**「下载」** = 意图先行子集入队（不强制 catalog） |
+| 单一拉取入口（UI） | 工具栏 **「开始同步」** = 全量 `cloud_only` 入队（不强制 catalog，不受筛选/勾选影响）；**「刷新」** 只刷新不下载；**「批量下载」** = 勾选子集入队 |
 | 后端仍拆步 | `start_job` **不** re-catalog；`assetIds` 省略则全量 `cloud_only` 入队，传入则子集；刷新走 `TaskType::Catalog` |
-| 抽屉列表 | 工具栏 + **元数据列表**（不铺缩略图；无常驻云态 Tab；意图时临时筛 `cloud_only` / `synced`）。行内「查看」开灯箱：本地 dest 优先，否则按需拉当前项 ORIGINAL。进度在**忙时底栏**。下载/移除均为意图先行：点按钮→筛态→勾选/框选→再点执行。删云确认 Modal + 1.5s；不入 job |
+| 抽屉列表 | 工具栏 + **元数据列表**（不铺缩略图；无常驻云态 Tab；列表常驻勾选）。行内「查看」开灯箱：本地 dest 优先，否则按需拉当前项 ORIGINAL。进度在**忙时底栏**。先勾选再点「批量下载 / 批量移除」；勾选不符时提示并只处理符合项。删云确认 Modal + 1.5s；不入 job |
 | 本地排序 | 落盘 `{yyyyMMdd}_{HHmmss}_{id16}.ext` 于 `iCloudSync/<AppleID>/`（**Hidden 项**在 `…/Hidden/` 子目录；本地时区钟面；无原始 stem；换号靠账号子目录隔离），相册按文件名字典序近 Library 拍摄序；schema 无 `index_num` |
 | 删云为腾空间 | 删云是产品主路径之一，不是附属功能 |
 | 显式确认 | 绝不因「已下载」就自动删云；Modal + 1.5s |
@@ -71,9 +71,9 @@ settings.syncHiddenAlbum
 
 | 操作 | 何时出现 | 行为 |
 |------|----------|------|
-| **同步到本地** | 工具栏；空闲 | UI 串联：catalog job → 成功后 `start_job` **全量**入队 |
-| **下载** | 工具栏；空闲 | 意图先行：筛待下载 → 勾选 → 再点 `start_job(assetIds)`；不强制 catalog |
-| **移除** | 工具栏；空闲 | 意图先行：筛已下载 → 勾选 → 再点；确认 Modal + 1.5s；一次性删云 |
+| **开始同步** | 工具栏；空闲且有可下载项 | 确认后 `start_job` **全量**入队；不强制 catalog；不受当前筛选/勾选影响 |
+| **批量下载** | 工具栏；空闲 | 先勾选；只下载勾选中的待下载/失败项 `start_job(assetIds)`；不强制 catalog |
+| **批量移除** | 工具栏；空闲 | 先勾选；只移除勾选中已下载项；确认 Modal + 1.5s；一次性删云 |
 | **刷新状态** | 工具栏；无未完成任务 | catalog + diff + reconcile，**不**入队下载 |
 | **打开抽屉** | 已登录且无进行中任务 | 先读 SQLite 列表；**刚在抽屉内登录/换号**后必自动「仅刷新状态」一次；否则仅 **无目录**（`total=0` 或尚无 `lastCatalogAt`）时自动刷新 |
 | **暂停 / 继续 / 取消** | 忙时底栏 | 与既有 job 控制一致 |
@@ -313,8 +313,8 @@ icloud catalog delta job {id}: added=… modified=… meta_refresh=… unchanged
 
 | 组件 | 职责 |
 |------|------|
-| `icloudSync/index.vue` | FAB；抽屉 vxe-table 列表 + 意图工具栏 + 原图灯箱；框选 |
-| `useCloudSyncIntent` | 下载/移除意图互斥与按钮文案（与 QQ 共用） |
+| `icloudSync/index.vue` | 登录/列表；常驻勾选工具栏（开始同步 / 批量下载 / 批量移除）+ 原图灯箱 |
+| `useCloudSyncIntent` | 历史意图先行 helper；当前 iCloud 页已改为先勾选再操作，本页不再引用 |
 | `IcloudSyncFooter` → `SyncJobFooter` | 忙时底栏展示壳 + iCloud 主按钮/暂停/取消 |
 | `useIcloudCloudDeleteRunner` + 抽屉底栏 | 删云进度/结果（只读）；确认仍在 `$feedback.confirm` |
 | `useIcloudSyncJob` | 共享 **单任务** 状态（`icloud_sync_active_task`）、事件、按钮逻辑 |

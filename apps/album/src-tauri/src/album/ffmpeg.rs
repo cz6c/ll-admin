@@ -201,12 +201,6 @@ pub fn under_memory_pressure() -> bool {
   available_memory_bytes().is_some_and(|n| n < MEMORY_PRESSURE_BYTES)
 }
 
-/// 转码并发：常态 2，内存吃紧为 1
-pub fn transcode_parallelism(jobs: usize) -> usize {
-  let cap = if under_memory_pressure() { 1 } else { 2 };
-  cap.min(jobs).max(1)
-}
-
 /// 播放代理滤镜：最长边超过 3840 才缩小，并保证 yuv420p 偶数尺寸
 pub fn playback_video_filter() -> String {
   let edge = PLAYBACK_MAX_EDGE;
@@ -246,7 +240,7 @@ fn transcode_gate() -> &'static (Mutex<TranscodeGate>, Condvar) {
   })
 }
 
-/// 全局转码槽：扫描预热与打开兜底共用，避免两池叠满 CPU
+/// 全局转码槽：打开灯箱与邻项预转共用，避免叠满 CPU
 fn with_transcode_permit<T>(work: impl FnOnce() -> T) -> T {
   let limit = if under_memory_pressure() { 1 } else { 2 };
   let (lock, cv) = transcode_gate();
@@ -308,9 +302,8 @@ fn with_transcode_single_flight(output: &Path, work: impl FnOnce() -> bool) -> b
 }
 
 static NUDGE: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
-static PREWARM_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// 查看器邻项插到预热队列头；预热进行中由扫描循环消化，否则由调用方自己 drain
+/// 查看器邻项插到播放准备队列头，由 `album_nudge_playback` drain
 pub fn push_playback_nudge(paths: &[String]) {
   let mut queue = NUDGE.lock().unwrap_or_else(|e| e.into_inner());
   for path in paths.iter().rev() {
@@ -322,17 +315,9 @@ pub fn push_playback_nudge(paths: &[String]) {
   }
 }
 
-/// 取出一条队首播放预热；无则 None
+/// 取出一条队首播放准备任务；无则 None
 pub fn pop_playback_nudge() -> Option<String> {
   NUDGE.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
-}
-
-pub fn set_prewarm_active(active: bool) {
-  PREWARM_ACTIVE.store(active, std::sync::atomic::Ordering::SeqCst);
-}
-
-pub fn prewarm_is_active() -> bool {
-  PREWARM_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// HEVC 等 → H.264 MP4，供 WebView 原生播放

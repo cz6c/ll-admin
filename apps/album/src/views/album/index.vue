@@ -2,6 +2,7 @@
   相册主页 — 图库 / 文件资源双模式
   职责：扫描根目录；图库模式按日宫格+图库筛+年份轴；文件模式面包屑+当前目录列表；两模式可切换
   主流程：discover 全库 → 图库筛（仅图库模式）→ 宫格挂最新年或 cwd 列表；
+  keep-alive：离开本页保留列表与滚动；回前台 scan(false) 按 dirty 决定是否重扫，已有列表时静默更新
   首启：未设根目录时可先选保存目录；备份入口在 iCloud 主页；本页可返回 iCloud
   开发者档位：工具栏「更多」提供修改拍摄时间 / 批量删除；右键仅保留在资源管理器中显示
 -->
@@ -472,7 +473,6 @@ function onCaptureAtSaved(renames: AlbumPathRename[] = []) {
   remapPaths(renames);
 }
 
-
 function onThumbToggle(file: MediaFile) {
   toggleGalleryPath(file.path);
 }
@@ -554,6 +554,8 @@ function dayHeaderStyle(headerTop: number): Record<string, string> {
 }
 
 let unbindScanListeners: (() => void) | undefined;
+/** 首次挂载完成前，onActivated 不重复扫（keep-alive 首次进入会先 mounted 再 activated） */
+const albumPageReady = ref(false);
 
 /** 年份快捷键仅图库模式 */
 function onAlbumKey(event: KeyboardEvent) {
@@ -561,10 +563,8 @@ function onAlbumKey(event: KeyboardEvent) {
   onAlbumYearKey(event);
 }
 
-onMounted(async () => {
-  window.addEventListener("keydown", onAlbumKey);
-  // 本页不在 keep-alive 中，每次进入都会重新挂载并读取授权档位；读不到时保持隐藏
-  // 不 await：启动校验未命中缓存时可能走网络，避免拖慢扫描监听注册
+/** 读取开发者档位；失败时隐藏「更多」，避免无授权露出批量入口 */
+function refreshDeveloperLicense() {
   getLicenseState()
     .then(state => {
       showDeveloperMore.value = isDeveloperLicense(state);
@@ -572,6 +572,11 @@ onMounted(async () => {
     .catch(() => {
       showDeveloperMore.value = false;
     });
+}
+
+onMounted(async () => {
+  // 不 await：启动校验未命中缓存时可能走网络，避免拖慢扫描监听注册
+  refreshDeveloperLicense();
   unbindScanListeners = await bindScanListeners();
 
   if (route.query.view === "gallery") {
@@ -585,7 +590,26 @@ onMounted(async () => {
     }
   } finally {
     bootstrapping.value = false;
+    albumPageReady.value = true;
   }
+});
+
+onActivated(() => {
+  window.addEventListener("keydown", onAlbumKey);
+  if (!albumPageReady.value) return;
+  refreshDeveloperLicense();
+  void (async () => {
+    await loadSettings();
+    if (rootDir.value) {
+      // dirty / 根目录变化时 Rust 会 discover；干净则 cache_hit。已有列表时不拆画面
+      await scan(false, true);
+    }
+  })();
+});
+
+onDeactivated(() => {
+  window.removeEventListener("keydown", onAlbumKey);
+  // 不 cancelScan：切回 iCloud 时让后台缩略图/代理继续跑完
 });
 
 onBeforeUnmount(() => {
@@ -739,7 +763,6 @@ onBeforeUnmount(() => {
       @close="onViewerClose"
       @erased-saved="onErasedSaved"
     />
-
 
     <DuplicateCleanupModal v-model:open="duplicateModalOpen" @deleted="onDuplicatesDeleted" />
 

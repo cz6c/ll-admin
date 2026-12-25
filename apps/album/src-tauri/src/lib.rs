@@ -127,6 +127,7 @@ pub fn run() {
       icloud_sync::cloud_assets::icloud_sync_get_cloud_state_summary,
       icloud_sync::cloud_delete::icloud_sync_delete_assets,
       sync_float::sync_float_hide,
+      sync_float::sync_float_open_icloud,
       sync_float::sync_float_focus_main,
       sync_float::sync_float_save_position,
       sync_float::sync_float_popup_menu,

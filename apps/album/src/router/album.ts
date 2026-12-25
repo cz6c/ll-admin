@@ -31,7 +31,7 @@ export const albumConstantRoutes: AppRouteRecordRaw[] = [
         path: "/album/gallery",
         name: "AlbumGallery",
         component: () => import("@/views/album/index.vue"),
-        meta: { title: "本地相册", requiresLicense: true, noCache: true }
+        meta: { title: "本地相册", requiresLicense: true }
       }
     ]
   }

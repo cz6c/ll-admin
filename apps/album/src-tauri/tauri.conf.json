@@ -58,7 +58,8 @@
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "sidebarImage": "icons/nsisSidebar.bmp",
-        "headerImage": "icons/nsisHeader.bmp"
+        "headerImage": "icons/nsisHeader.bmp",
+        "template": "nsis/installer.nsi"
       }
     },
     "resources": [

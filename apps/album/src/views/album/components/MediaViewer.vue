@@ -144,7 +144,7 @@ async function revealCurrentInExplorer() {
   }
 }
 
-/** 邻项提前转码；当前张仍走打开兜底，全库预热才是主路径 */
+/** 打开灯箱后提前准备前后邻项的播放代理；当前张由打开时 ensure 负责 */
 function nudgeNeighbors() {
   if (!isTauri()) return;
   const files = flatFiles.value;
@@ -461,10 +461,9 @@ async function onLassoUp(event: PointerEvent) {
     return;
   }
   const finalized = finalizeLassoPath(snapshot, canvas.width, canvas.height);
-  if (!finalized.ok) {
-    $feedback.message.warning(
-      finalized.reason === "tooSmall" ? "圈选范围过小" : "请圈选要擦除的区域"
-    );
+  // album 关闭了 strictNullChecks，`!ok` 收不窄布尔判别联合，改用 reason 字段判断失败支
+  if ("reason" in finalized) {
+    $feedback.message.warning(finalized.reason === "tooSmall" ? "圈选范围过小" : "请圈选要擦除的区域");
     resetLassoStroke();
     return;
   }

@@ -118,8 +118,6 @@ const META_DB_FLUSH: usize = 16;
 const DIMENSIONS_DB_FLUSH: usize = 32;
 /// ③ 视频探测：子进程开销，每 worker 批次落库
 const VIDEO_PROBE_DB_FLUSH: usize = 12;
-/// ④ 播放代理转码：极慢，段内并行、段间落库
-const PLAYBACK_PREWARM_SEGMENT: usize = 8;
 
 /// 缩略图已就绪后：EXIF/sync 仅补空字段，并总是落探测标记
 fn persist_meta_for_paths(
@@ -174,13 +172,12 @@ fn persist_meta_for_paths(
   }
 }
 
-/// 缩略图后是否还有 meta / 尺寸 / 视频时长 / Live 代理待办（已就绪则整段跳过）
+/// 缩略图后是否还有 meta / 尺寸 / 视频时长待办（已就绪则整段跳过）
+/// @note 播放代理改到打开灯箱时生成，扫描不再把缺 playback_path 当成未完成
 fn has_post_thumb_work(conn: &rusqlite::Connection, root: &str) -> bool {
   db::has_missing_meta(conn, root).unwrap_or(false)
     || db::has_missing_image_dimensions(conn, root).unwrap_or(false)
     || db::has_video_missing_duration(conn, root).unwrap_or(false)
-    || db::has_live_missing_playback(conn, root).unwrap_or(false)
-    || db::has_video_missing_playback(conn, root).unwrap_or(false)
 }
 
 /// 对「已有缩略图但缺元数据」的行回填
@@ -360,217 +357,6 @@ fn backfill_video_duration(
     });
     persist_video_probe_batch(app, conn, &batch);
   }
-}
-
-/// 收集需预热播放代理的 Live：(still_path, mov_path)
-fn live_proxy_jobs(conn: &rusqlite::Connection, root: &str) -> Vec<(String, String)> {
-  db::list_live_missing_playback(conn, root).unwrap_or_default()
-}
-
-/// 为单个视频生成或复用 `_play.mp4`；H.264 且非 MOV 时直接返回源路径（表示无需代理）
-fn resolve_playback_source(
-  ffmpeg_bin: Option<&Path>,
-  probe_bin: Option<&Path>,
-  cache_dir: &Path,
-  source: &str,
-) -> Option<String> {
-  let ext = Path::new(source)
-    .extension()
-    .and_then(|e| e.to_str())
-    .unwrap_or("")
-    .to_lowercase();
-  if !ffmpeg::prefer_playback_proxy(&ext) {
-    if let Some(probe) = probe_bin {
-      if let Some(codec) = ffmpeg::probe_video_codec(probe, Path::new(source)) {
-        if !ffmpeg::needs_playback_transcode(&codec) {
-          return Some(source.to_string());
-        }
-      } else {
-        // 探测失败不转码，也不把源路径记成可播，留给下次
-        return None;
-      }
-    }
-  }
-  ensure_live_proxy_file(ffmpeg_bin, cache_dir, source)
-}
-
-/// 为单个 mov / HEVC 生成或复用 `_play.mp4` 代理路径
-fn ensure_live_proxy_file(
-  ffmpeg_bin: Option<&Path>,
-  cache_dir: &Path,
-  mov_path: &str,
-) -> Option<String> {
-  if let Some(cached) = thumbnail::probe_playback_cache(cache_dir, mov_path) {
-    return Some(cached);
-  }
-  let ffmpeg = ffmpeg_bin?;
-  let mov = Path::new(mov_path);
-  let modified = std::fs::metadata(mov)
-    .ok()
-    .and_then(|m| m.modified().ok())
-    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-    .map(|d| d.as_secs() as i64)
-    .unwrap_or(0);
-  let cache_file = thumbnail::playback_cache_file(cache_dir, mov_path, modified);
-  let partial = cache_file.with_extension("mp4.partial");
-  if !ffmpeg::transcode_for_web_playback(ffmpeg, mov, &partial) {
-    let _ = std::fs::remove_file(&partial);
-    return None;
-  }
-  // 单飞等待方可能没有自己的 partial，成品已由先到的进程改名
-  if cache_file.is_file()
-    && std::fs::metadata(&cache_file).map(|m| m.len() > 0).unwrap_or(false)
-  {
-    let _ = std::fs::remove_file(&partial);
-    return Some(cache_file.to_string_lossy().into_owned());
-  }
-  let partial_ok = std::fs::metadata(&partial).map(|m| m.len() > 0).unwrap_or(false);
-  if !partial_ok {
-    return None;
-  }
-  if cache_file.is_file() {
-    let _ = std::fs::remove_file(&cache_file);
-  }
-  if std::fs::rename(&partial, &cache_file).is_err() {
-    let _ = std::fs::remove_file(&partial);
-    return None;
-  }
-  Some(cache_file.to_string_lossy().into_owned())
-}
-
-/// 播放代理预热结果落库 + 推送（段末/取消后均需调用）
-fn flush_playback_prewarm_batch(
-  app: &AppHandle,
-  conn: &rusqlite::Connection,
-  ok: &[(String, String, String)],
-  failed: &[String],
-) {
-  if ok.is_empty() && failed.is_empty() {
-    return;
-  }
-  let playback_batch: Vec<(String, String)> = ok
-    .iter()
-    .map(|(_, mov, proxy)| (mov.clone(), proxy.clone()))
-    .collect();
-  if !playback_batch.is_empty() {
-    let _ = db::update_playback_path_batch(conn, &playback_batch);
-  }
-  for path in failed {
-    let _ = db::mark_thumb_failed(conn, path);
-  }
-  for (still_path, _, proxy) in ok {
-    emit_thumb_ready(
-      app,
-      still_path,
-      None,
-      None,
-      None,
-      None,
-      None,
-      None,
-      None,
-      None,
-      Some(proxy.clone()),
-    );
-  }
-}
-
-/// 实况 MOV 与普通 HEVC 的播放代理后台预热（限并发，不挡宫格）
-/// @note 邻项插在每条扫描任务之前；H.264 非 MOV 把源路径写入 playback_path，避免反复探测
-fn prewarm_live_playback(
-  app: &AppHandle,
-  conn: &rusqlite::Connection,
-  root: &str,
-  cache_dir: &Path,
-  ffmpeg_bin: Option<&Path>,
-  probe_bin: Option<&Path>,
-  cancel: &ScanCancelToken,
-  still_current: &(dyn Fn() -> bool + Sync),
-) {
-  let mut jobs = live_proxy_jobs(conn, root);
-  if let Ok(videos) = db::list_videos_missing_playback(conn, root) {
-    for path in videos {
-      jobs.push((path.clone(), path));
-    }
-  }
-  if jobs.is_empty() {
-    return;
-  }
-  let total = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
-  if still_current() {
-    emit_scan_progress(app, "live-proxy", 0, total);
-  }
-
-  let done_counter = AtomicU32::new(0);
-  let done_ref = &done_counter;
-
-  ffmpeg::set_prewarm_active(true);
-  for segment in jobs.chunks(PLAYBACK_PREWARM_SEGMENT) {
-    if !still_current() || cancel.is_cancelled() {
-      break;
-    }
-    let parallelism = ffmpeg::transcode_parallelism(segment.len());
-    let chunk_size = segment.len().div_ceil(parallelism);
-    let mut seg_ok: Vec<(String, String, String)> = Vec::new();
-    let mut seg_bad: Vec<String> = Vec::new();
-    std::thread::scope(|s| {
-      let handles: Vec<_> = segment
-        .chunks(chunk_size)
-        .map(|chunk| {
-          let token = cancel.clone();
-          let app_progress = app.clone();
-          s.spawn(move || {
-            let mut ok: Vec<(String, String, String)> = Vec::new();
-            let mut bad: Vec<String> = Vec::new();
-            let mut rest = chunk.to_vec();
-            loop {
-              if token.is_cancelled() {
-                break;
-              }
-              if let Some(nudged) = ffmpeg::pop_playback_nudge() {
-                if let Some(proxy) =
-                  resolve_playback_source(ffmpeg_bin, probe_bin, cache_dir, &nudged)
-                {
-                  ok.push((nudged.clone(), nudged, proxy));
-                } else {
-                  bad.push(nudged);
-                }
-                continue;
-              }
-              let Some((still_path, mov_path)) = rest.pop() else {
-                break;
-              };
-              if let Some(proxy) =
-                resolve_playback_source(ffmpeg_bin, probe_bin, cache_dir, &mov_path)
-              {
-                ok.push((still_path, mov_path, proxy));
-              } else {
-                bad.push(still_path);
-              }
-              let done = done_ref.fetch_add(1, Ordering::Relaxed) + 1;
-              if still_current() {
-                emit_scan_progress(&app_progress, "live-proxy", done, total);
-              }
-            }
-            (ok, bad)
-          })
-        })
-        .collect();
-      for handle in handles {
-        let (ok, bad) = handle.join().unwrap_or_default();
-        seg_ok.extend(ok);
-        seg_bad.extend(bad);
-      }
-    });
-  flush_playback_prewarm_batch(app, conn, &seg_ok, &seg_bad);
-  }
-  ffmpeg::set_prewarm_active(false);
-
-  if !still_current() || cancel.is_cancelled() {
-    return;
-  }
-
-  emit_scan_progress(app, "live-proxy", total, total);
 }
 
 /// 支持的图片扩展名
@@ -1300,22 +1086,12 @@ pub fn run_thumbnail_pipeline(
     if let Some(conn) = &conn {
       if has_post_thumb_work(conn, &root) {
         backfill_missing_meta(&app, conn, &root, &cancel, &still_current);
-        // 时长探测轻量，排在 Live 重转码之前，宫格角标尽早出现
+        // 时长探测轻量，宫格角标尽早出现；播放代理留给打开灯箱
         let probe_bin = ffmpeg::resolve_ffmpeg_binary(&app);
         backfill_video_duration(
           &app,
           conn,
           &root,
-          probe_bin.as_deref(),
-          &cancel,
-          &still_current,
-        );
-        prewarm_live_playback(
-          &app,
-          conn,
-          &root,
-          &preview_dir,
-          ffmpeg_bin.as_deref(),
           probe_bin.as_deref(),
           &cancel,
           &still_current,

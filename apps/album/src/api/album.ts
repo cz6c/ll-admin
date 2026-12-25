@@ -27,7 +27,7 @@ export async function ensureAlbumPlayback(path: string): Promise<AlbumPlaybackRe
 }
 
 /**
- * 查看器邻项提前进播放预热队列（全库预热仍是主路径）
+ * 查看器邻项提前准备可播放代理（打开灯箱才转码，不在扫描期全库预热）
  * @param paths 源视频或实况 MOV 绝对路径
  */
 export async function nudgeAlbumPlayback(paths: string[]): Promise<void> {

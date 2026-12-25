@@ -155,3 +155,65 @@ def test_map_api_exception_domain_mismatch() -> None:
     exc = ipd_auth.IcloudDomainMismatchError("cn", "com")
     code = ipd_auth.map_api_exception(exc, is_2fa_required=lambda _e: False)
     assert code == CODE_DOMAIN_MISMATCH
+
+
+def test_map_api_exception_salt_keyerror_is_auth_failed() -> None:
+    from protocol import CODE_AUTH_FAILED
+
+    code = ipd_auth.map_api_exception(KeyError("salt"), is_2fa_required=lambda _e: False)
+    assert code == CODE_AUTH_FAILED
+
+
+def test_user_facing_message_hides_salt_keyerror() -> None:
+    text = ipd_auth.user_facing_message(KeyError("salt"), "auth_failed")
+    assert "KeyError" not in text
+    assert "salt" not in text
+    assert "稍后再试" in text
+
+
+def test_user_facing_message_hides_failed_login_chain() -> None:
+    FailedLogin = type("PyiCloudFailedLoginException", (Exception,), {})
+    exc = FailedLogin("Invalid email/password combination.")
+    text = ipd_auth.user_facing_message(exc, "auth_failed")
+    assert "Invalid email" not in text
+    assert "密码" in text
+
+
+def test_sidecar_srp_retries_once_after_missing_salt() -> None:
+    class FakeBase:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def _authenticate_srp(self, password: str) -> None:
+            self.calls += 1
+            if self.calls == 1:
+                raise KeyError("salt")
+
+        def authenticate(self, force_refresh: bool = False) -> None:
+            self._authenticate_srp("pw")
+
+    with patch.object(ipd_auth, "load_service_class", return_value=FakeBase):
+        service_cls = ipd_auth.load_sidecar_service_class()
+        api = service_cls()
+        api._authenticate_srp("pw")
+        assert api.calls == 2
+
+
+def test_sidecar_srp_second_missing_salt_raises_user_error() -> None:
+    class FakeBase:
+        def _authenticate_srp(self, password: str) -> None:
+            raise KeyError("salt")
+
+        def authenticate(self, force_refresh: bool = False) -> None:
+            self._authenticate_srp("pw")
+
+    with patch.object(ipd_auth, "load_service_class", return_value=FakeBase):
+        service_cls = ipd_auth.load_sidecar_service_class()
+        api = service_cls()
+        try:
+            api._authenticate_srp("pw")
+        except ipd_auth.IcloudSrpInitError as exc:
+            assert "KeyError" not in str(exc)
+            assert "稍后再试" in str(exc)
+        else:
+            raise AssertionError("expected IcloudSrpInitError")

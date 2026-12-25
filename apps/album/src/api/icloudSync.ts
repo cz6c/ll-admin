@@ -6,6 +6,7 @@
 
 import { invokeLogged as invoke } from "@/utils/diag";
 import { getAlbumRootDir } from "@/api/album";
+import { looksTechnicalErrorText } from "@/utils/userError";
 
 /** 同步任务视图：Library 与 Recents 互斥 */
 export type IcloudSyncJobView = "library" | "recents";
@@ -314,6 +315,7 @@ export interface FormatIcloudSyncErrorOptions {
  * @note sidecar_missing 等不引导安装 Python
  * @note sidecar 缺失或崩溃时提示杀软隔离，避免用户当成应用损坏
  * @note 含 pending challenge / 验证码细节时，避免误用「检查 Apple ID 与密码」
+ * @note 禁止把 KeyError / Python 异常链拼进用户提示；诊断原文只留日志
  */
 export function formatIcloudSyncError(err: unknown, options?: FormatIcloudSyncErrorOptions): string {
   const raw = typeof err === "string" ? err : err instanceof Error ? err.message : String(err ?? "未知错误");
@@ -325,6 +327,9 @@ export function formatIcloudSyncError(err: unknown, options?: FormatIcloudSyncEr
   }
   if (lower.includes("without pending challenge") || lower.includes("无 pending challenge")) {
     return "二次验证已失效，请退出后重新登录一次（勿连点）";
+  }
+  if (lower.includes("keyerror") && lower.includes("salt")) {
+    return "Apple 暂时拒绝登录初始化，请稍后再试";
   }
   // 旧 sidecar 仍可能把 ZONE_NOT_FOUND 标成 auth_failed；按文案识别，勿提示「检查密码」
   if (
@@ -348,27 +353,18 @@ export function formatIcloudSyncError(err: unknown, options?: FormatIcloudSyncEr
     return ERROR_USER_MESSAGES[ICLOUD_SYNC_ERROR_CODES.ICLOUD_SETUP_INCOMPLETE];
   }
   if (code === ICLOUD_SYNC_ERROR_CODES.NETWORK_ERROR) {
-    const base = networkErrorMessage(options?.icloudDomain);
-    const tail = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : "";
-    // 附带 sidecar 原始异常摘要，便于区分超时 / DNS / SSL
-    if (tail) {
-      const short = tail.length > 140 ? `${tail.slice(0, 140)}…` : tail;
-      if (!base.includes(short)) {
-        return `${base}（${short}）`;
-      }
-    }
-    return base;
+    return networkErrorMessage(options?.icloudDomain);
   }
   if (ERROR_USER_MESSAGES[code]) {
     const tail = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : "";
-    if (tail && !ERROR_USER_MESSAGES[code].includes(tail)) {
-      // auth_failed 但 detail 已是验码中文：只展示 detail
-      if (code === ICLOUD_SYNC_ERROR_CODES.AUTH_FAILED && /验证码|二次验证|重发/.test(tail)) {
-        return tail;
-      }
-      return `${ERROR_USER_MESSAGES[code]}（${tail}）`;
+    // sidecar 已给出更具体的中文时直接展示；技术原文只回落到错误码文案
+    if (tail && /[\u4e00-\u9fff]/.test(tail) && !looksTechnicalErrorText(tail)) {
+      return tail;
     }
     return ERROR_USER_MESSAGES[code];
+  }
+  if (looksTechnicalErrorText(raw)) {
+    return "操作失败，请稍后重试";
   }
   return raw;
 }
@@ -393,6 +389,9 @@ export function formatAssetTaskError(raw: string | null | undefined): string {
   }
   if (lower.includes("timeout") || lower.includes("timed out")) {
     return "下载超时";
+  }
+  if (looksTechnicalErrorText(trimmed)) {
+    return "下载失败，请稍后重试";
   }
   if (trimmed.length > 72) {
     return `${trimmed.slice(0, 72)}…`;

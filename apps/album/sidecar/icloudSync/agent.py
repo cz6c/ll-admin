@@ -310,6 +310,11 @@ def _looks_like_network_error(exc: BaseException) -> bool:
     )
 
 
+def _user_message(exc: BaseException, code: str) -> str:
+    """用户可见错误文案；原始异常链只进日志 / diagnostic。"""
+    return ipd_auth.user_facing_message(exc, code)
+
+
 def _map_exception(exc: BaseException) -> str:
     """
     将异常映射到稳定机读错误码。
@@ -1636,29 +1641,29 @@ def _execute_download_item(api: Any, item: dict[str, Any]) -> dict[str, Any]:
             _write_stream_atomic(response, dest_path)
             return {**base, "ok": True}
         except ValueError as exc:
-            return {**base, "ok": False, "code": CODE_INVALID_REQUEST, "message": str(exc)[:500]}
+            return {**base, "ok": False, "code": CODE_INVALID_REQUEST, "message": _user_message(exc, CODE_INVALID_REQUEST)}
         except LiveBindMissingError as exc:
-            return {**base, "ok": False, "code": CODE_LIVE_BIND_MISSING, "message": str(exc)[:500]}
+            return {**base, "ok": False, "code": CODE_LIVE_BIND_MISSING, "message": _user_message(exc, CODE_LIVE_BIND_MISSING)}
         except RuntimeError as exc:
             if str(exc) == "not authenticated":
                 return {
                     **base,
                     "ok": False,
                     "code": CODE_SESSION_EXPIRED,
-                    "message": "explicit auth is required before download",
+                    "message": "登录状态已失效，请重新登录后再继续",
                 }
             if not refreshed_url and _is_stale_download_url_error(exc):
                 _refresh_photo_cache_on_stale_url(api, [asset_id])
                 refreshed_url = True
                 continue
-            return {**base, "ok": False, "code": CODE_DOWNLOAD_FAILED, "message": str(exc)[:500]}
+            return {**base, "ok": False, "code": CODE_DOWNLOAD_FAILED, "message": _user_message(exc, CODE_DOWNLOAD_FAILED)}
         except Exception as exc:  # noqa: BLE001
             if not refreshed_url and _is_stale_download_url_error(exc):
                 _refresh_photo_cache_on_stale_url(api, [asset_id])
                 refreshed_url = True
                 continue
             mapped = _map_download_exception(exc)
-            return {**base, "ok": False, "code": mapped, "message": str(exc)[:500]}
+            return {**base, "ok": False, "code": mapped, "message": _user_message(exc, mapped)}
 
 
 def _handle_delete_assets(cmd: dict[str, Any]) -> dict[str, Any]:
@@ -1670,11 +1675,11 @@ def _handle_delete_assets(cmd: dict[str, Any]) -> dict[str, Any]:
     """
     raw_items = cmd.get("items")
     if not isinstance(raw_items, list) or not raw_items:
-        return error_event("delete_assets", CODE_INVALID_REQUEST, "items must be a non-empty array")
+        return error_event("delete_assets", CODE_INVALID_REQUEST, "没有可移除的照片")
 
     items = [item for item in raw_items if isinstance(item, dict)]
     if not items:
-        return error_event("delete_assets", CODE_INVALID_REQUEST, "items must be a non-empty array")
+        return error_event("delete_assets", CODE_INVALID_REQUEST, "没有可移除的照片")
 
     if _is_mock_mode():
         mock_results = [
@@ -1698,9 +1703,9 @@ def _handle_delete_assets(cmd: dict[str, Any]) -> dict[str, Any]:
             return error_event(
                 "delete_assets",
                 CODE_SESSION_EXPIRED,
-                "explicit auth is required before delete_assets",
+                "登录状态已失效，请重新登录后再继续",
             )
-        return error_event("delete_assets", CODE_DELETE_FAILED, str(exc)[:500])
+        return error_event("delete_assets", CODE_DELETE_FAILED, _user_message(exc, CODE_DELETE_FAILED))
 
     # record_name → 首次出现的 change_tag（同 Live 多 part 去重）
     delete_by_name: dict[str, str | None] = {}
@@ -1746,21 +1751,22 @@ def _handle_delete_assets(cmd: dict[str, Any]) -> dict[str, Any]:
                 if mapped in (CODE_SESSION_EXPIRED, CODE_ACCOUNT_LOCKED):
                     _record_diagnostic("delete_assets", mapped, str(exc)[:500], exc=exc)
                     _reset_auth_state()
-                    return error_event("delete_assets", mapped, str(exc)[:500])
+                    return error_event("delete_assets", mapped, _user_message(exc, mapped))
                 name_results[record_name] = {
                     "ok": False,
                     "code": CODE_DELETE_FAILED if mapped == CODE_AUTH_FAILED else mapped,
-                    "message": str(exc)[:500],
+                    "message": _user_message(exc, CODE_DELETE_FAILED if mapped == CODE_AUTH_FAILED else mapped),
                 }
     except Exception as exc:  # noqa: BLE001
         mapped = _map_exception(exc)
         if mapped in (CODE_SESSION_EXPIRED, CODE_ACCOUNT_LOCKED):
             _record_diagnostic("delete_assets", mapped, str(exc)[:500], exc=exc)
             _reset_auth_state()
+        delete_code = mapped if mapped != CODE_AUTH_FAILED else CODE_DELETE_FAILED
         return error_event(
             "delete_assets",
-            mapped if mapped != CODE_AUTH_FAILED else CODE_DELETE_FAILED,
-            str(exc)[:500],
+            delete_code,
+            _user_message(exc, delete_code),
         )
 
     results: list[dict[str, Any]] = []
@@ -1819,7 +1825,7 @@ def _handle_download(cmd: dict[str, Any]) -> dict[str, Any]:
     if _is_mock_mode():
         return done_event("download", asset_id=asset_id, part=part, dest_path=dest_path, mock=True)
     if not asset_id or not part or not dest_path:
-        return error_event("download", CODE_INVALID_REQUEST, "asset_id, part and dest_path are required")
+        return error_event("download", CODE_INVALID_REQUEST, "下载参数不完整")
 
     try:
         api = _ensure_api(
@@ -1839,14 +1845,14 @@ def _handle_download(cmd: dict[str, Any]) -> dict[str, Any]:
         return error_event("download", code, message)
     except RuntimeError as exc:
         if str(exc) == "not authenticated":
-            return error_event("download", CODE_SESSION_EXPIRED, "explicit auth is required before download")
-        return error_event("download", CODE_DOWNLOAD_FAILED, str(exc)[:500])
+            return error_event("download", CODE_SESSION_EXPIRED, "登录状态已失效，请重新登录后再继续")
+        return error_event("download", CODE_DOWNLOAD_FAILED, _user_message(exc, CODE_DOWNLOAD_FAILED))
     except Exception as exc:  # noqa: BLE001
         mapped = _map_exception(exc)
         if mapped in (CODE_SESSION_EXPIRED, CODE_ACCOUNT_LOCKED):
             _record_diagnostic("download", mapped, str(exc)[:500], exc=exc)
             _reset_auth_state()
-        return error_event("download", mapped, str(exc)[:500])
+        return error_event("download", mapped, _user_message(exc, mapped))
 
 
 def _handle_preview_probe(cmd: dict[str, Any]) -> dict[str, Any]:
@@ -1864,10 +1870,10 @@ def _handle_preview_probe(cmd: dict[str, Any]) -> dict[str, Any]:
         return error_event(
             "preview_probe",
             CODE_INVALID_REQUEST,
-            "size must be thumb, medium, or original",
+            "预览尺寸无效",
         )
     if not asset_id:
-        return error_event("preview_probe", CODE_INVALID_REQUEST, "asset_id is required")
+        return error_event("preview_probe", CODE_INVALID_REQUEST, "预览参数不完整")
 
     if _is_mock_mode():
         mock_bytes = 12_345 if size == "thumb" else (98_765 if size == "medium" else 456_789)
@@ -1920,26 +1926,26 @@ def _handle_preview_probe(cmd: dict[str, Any]) -> dict[str, Any]:
                     result["dest_path"] = dest_path
                 return done_event("preview_probe", **result)
             except ValueError as exc:
-                return error_event("preview_probe", CODE_INVALID_REQUEST, str(exc)[:500])
+                return error_event("preview_probe", CODE_INVALID_REQUEST, _user_message(exc, CODE_INVALID_REQUEST))
             except RuntimeError as exc:
                 message = str(exc)
                 if "preview size missing" in message or "original version missing" in message:
                     return error_event(
                         "preview_probe",
                         CODE_PREVIEW_SIZE_MISSING,
-                        message[:500],
+                        _user_message(exc, CODE_PREVIEW_SIZE_MISSING),
                     )
                 if "preview too large" in message:
                     return error_event(
                         "preview_probe",
                         CODE_PREVIEW_TOO_LARGE,
-                        message[:500],
+                        _user_message(exc, CODE_PREVIEW_TOO_LARGE),
                     )
                 if not refreshed_url and _is_stale_download_url_error(exc):
                     _refresh_photo_cache_on_stale_url(api, [asset_id])
                     refreshed_url = True
                     continue
-                return error_event("preview_probe", CODE_DOWNLOAD_FAILED, message[:500])
+                return error_event("preview_probe", CODE_DOWNLOAD_FAILED, _user_message(exc, CODE_DOWNLOAD_FAILED))
             except Exception as exc:  # noqa: BLE001
                 if not refreshed_url and _is_stale_download_url_error(exc):
                     _refresh_photo_cache_on_stale_url(api, [asset_id])
@@ -1949,21 +1955,21 @@ def _handle_preview_probe(cmd: dict[str, Any]) -> dict[str, Any]:
                 if mapped in (CODE_SESSION_EXPIRED, CODE_ACCOUNT_LOCKED):
                     _record_diagnostic("preview_probe", mapped, str(exc)[:500], exc=exc)
                     _reset_auth_state()
-                return error_event("preview_probe", mapped, str(exc)[:500])
+                return error_event("preview_probe", mapped, _user_message(exc, mapped))
     except RuntimeError as exc:
         if str(exc) == "not authenticated":
             return error_event(
                 "preview_probe",
                 CODE_SESSION_EXPIRED,
-                "explicit auth is required before preview_probe",
+                "登录状态已失效，请重新登录后再继续",
             )
-        return error_event("preview_probe", CODE_DOWNLOAD_FAILED, str(exc)[:500])
+        return error_event("preview_probe", CODE_DOWNLOAD_FAILED, _user_message(exc, CODE_DOWNLOAD_FAILED))
     except Exception as exc:  # noqa: BLE001
         mapped = _map_exception(exc)
         if mapped in (CODE_SESSION_EXPIRED, CODE_ACCOUNT_LOCKED):
             _record_diagnostic("preview_probe", mapped, str(exc)[:500], exc=exc)
             _reset_auth_state()
-        return error_event("preview_probe", mapped, str(exc)[:500])
+        return error_event("preview_probe", mapped, _user_message(exc, mapped))
 
 
 def _handle_download_batch(cmd: dict[str, Any]) -> dict[str, Any]:
@@ -1974,7 +1980,7 @@ def _handle_download_batch(cmd: dict[str, Any]) -> dict[str, Any]:
     """
     raw_items = cmd.get("items")
     if not isinstance(raw_items, list) or not raw_items:
-        return error_event("download_batch", CODE_INVALID_REQUEST, "items must be a non-empty array")
+        return error_event("download_batch", CODE_INVALID_REQUEST, "没有可下载的照片")
 
     concurrency = min(3, max(1, int(cmd.get("concurrency", 1))))
     items = [item for item in raw_items if isinstance(item, dict)]
@@ -1999,8 +2005,8 @@ def _handle_download_batch(cmd: dict[str, Any]) -> dict[str, Any]:
         )
     except RuntimeError as exc:
         if str(exc) == "not authenticated":
-            return error_event("download_batch", CODE_SESSION_EXPIRED, "explicit auth is required before download")
-        return error_event("download_batch", CODE_DOWNLOAD_FAILED, str(exc)[:500])
+            return error_event("download_batch", CODE_SESSION_EXPIRED, "登录状态已失效，请重新登录后再继续")
+        return error_event("download_batch", CODE_DOWNLOAD_FAILED, _user_message(exc, CODE_DOWNLOAD_FAILED))
 
     view = str(cmd.get("view", "library")).strip()
     try:
@@ -2010,7 +2016,7 @@ def _handle_download_batch(cmd: dict[str, Any]) -> dict[str, Any]:
         diagnostic = _record_diagnostic("download_batch", mapped, str(exc)[:500], exc=exc)
         if mapped in (CODE_SESSION_EXPIRED, CODE_ACCOUNT_LOCKED):
             _reset_auth_state()
-        return error_event("download_batch", mapped, str(exc)[:500], diagnostic=diagnostic or None)
+        return error_event("download_batch", mapped, _user_message(exc, mapped), diagnostic=diagnostic or None)
 
     results: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -2047,7 +2053,7 @@ def _handle_auth(cmd: dict[str, Any]) -> dict[str, Any]:
     if _is_mock_mode():
         return done_event("auth", mock=True)
     if not apple_id or not session_dir:
-        return error_event("auth", CODE_INVALID_REQUEST, "apple_id and session_dir are required")
+        return error_event("auth", CODE_INVALID_REQUEST, "请先填写 Apple ID")
 
     if (
         _AUTH_STATE.api is not None
@@ -2114,6 +2120,19 @@ def _handle_auth(cmd: dict[str, Any]) -> dict[str, Any]:
                 apple_id=apple_id,
                 session_dir=session_dir,
             )
+        if isinstance(exc, ipd_auth.IcloudSrpInitError) or ipd_auth._is_srp_init_field_error(exc):
+            if session_dir and apple_id:
+                ipd_auth.clear_session_artifacts(session_dir, apple_id)
+            _reset_auth_state()
+            return _auth_error(
+                "auth",
+                CODE_AUTH_FAILED,
+                "Apple 暂时拒绝登录初始化，请稍后再试",
+                stage="auth",
+                exc=exc,
+                apple_id=apple_id,
+                session_dir=session_dir,
+            )
         if _is_2fa_required_exception(exc):
             # pyicloud 可能在构造/鉴权阶段直接抛 2SA 异常而非设置 requires_2fa 标志。
             if api is not None:
@@ -2127,11 +2146,8 @@ def _handle_auth(cmd: dict[str, Any]) -> dict[str, Any]:
             ipd_auth.clear_session_artifacts(session_dir, apple_id)
         _reset_auth_state()
         code = _map_exception(exc)
-        # 展开 cause：pyicloud 会把 SSL/DNS 包成「Cannot connect to Apple iCloud service」
-        message = (
-            auth_diag.format_exception_chain(exc, limit=500)
-            or (str(exc).strip().splitlines()[0][:500] if str(exc).strip() else type(exc).__name__)
-        )
+        # 用户文案禁止带 Python 异常链；cause 仍写入 diagnostic.exceptionDetail
+        message = _user_message(exc, code)
         if ipd_auth._is_dsinfo_key_error(exc) or isinstance(exc, ipd_auth.IcloudIncompleteAuthError):
             message = "登录会话已损坏或不完整（旧版缓存不兼容），请退出登录后重新输入密码"
         elif isinstance(exc, ipd_auth.IcloudDomainMismatchError):
@@ -2187,7 +2203,7 @@ def _handle_auth_2fa(cmd: dict[str, Any]) -> dict[str, Any]:
             return _auth_error(
                 "auth_2fa",
                 CODE_INVALID_REQUEST,
-                "2fa code is required",
+                "请输入 6 位验证码",
                 stage="auth_2fa",
             )
 
@@ -2221,10 +2237,10 @@ def _handle_auth_2fa(cmd: dict[str, Any]) -> dict[str, Any]:
             message = _auth_2fa_failure_message()
             should_reset = False
         elif mapped in (CODE_SESSION_EXPIRED, CODE_ACCOUNT_LOCKED):
-            message = str(exc)[:500]
+            message = _user_message(exc, mapped)
             should_reset = True
         else:
-            message = str(exc)[:500]
+            message = _user_message(exc, mapped)
             should_reset = False
         event = _auth_error("auth_2fa", mapped, message, stage="auth_2fa", exc=exc)
         if should_reset:
@@ -2259,10 +2275,11 @@ def _handle_auth_2fa_resend(cmd: dict[str, Any]) -> dict[str, Any]:
             kickoff_path=_AUTH_STATE.last_kickoff_path,
         )
     except Exception as exc:  # noqa: BLE001
+        mapped = _map_exception(exc)
         return _auth_error(
             "auth_2fa_resend",
-            _map_exception(exc),
-            str(exc)[:500],
+            mapped,
+            _user_message(exc, mapped),
             stage="auth_2fa_resend",
             exc=exc,
         )
@@ -2304,7 +2321,7 @@ def _handle_auth_probe(cmd: dict[str, Any]) -> dict[str, Any]:
         return done_event("auth_probe", mock=True)
 
     if not apple_id or not session_dir:
-        return error_event("auth_probe", CODE_INVALID_REQUEST, "apple_id and session_dir are required")
+        return error_event("auth_probe", CODE_INVALID_REQUEST, "请先填写 Apple ID")
 
     icloud_domain = _resolve_icloud_domain(cmd, session_dir, apple_id)
 
@@ -2343,7 +2360,7 @@ def _handle_auth_probe(cmd: dict[str, Any]) -> dict[str, Any]:
             return error_event(
                 "auth_probe",
                 code,
-                str(exc)[:500],
+                _user_message(exc, code),
                 diagnostic=diagnostic or None,
             )
 
@@ -2556,7 +2573,7 @@ def _handle_catalog(cmd: dict[str, Any]) -> dict[str, Any]:
     """
     view = str(cmd.get("view", "")).strip()
     if view not in CATALOG_VIEWS:
-        return error_event("catalog", CODE_INVALID_REQUEST, "view must be library or recents")
+        return error_event("catalog", CODE_INVALID_REQUEST, "图库视图无效")
 
     include_hidden = _parse_include_hidden(cmd) and view == "library"
     include_shared_library = _parse_include_shared_library(cmd) and view == "library"
@@ -2582,7 +2599,7 @@ def _handle_catalog(cmd: dict[str, Any]) -> dict[str, Any]:
 
         ok, err_code = _validate_catalog_items(items, view)
         if not ok:
-            return error_event("catalog", err_code, "catalog validation failed")
+            return error_event("catalog", err_code, "图库数据校验失败，请稍后重试")
         if not _is_mock_mode():
             scope_bits = []
             if include_hidden:
@@ -2611,19 +2628,19 @@ def _handle_catalog(cmd: dict[str, Any]) -> dict[str, Any]:
             extra["cloudkit_user_record_id"] = cloudkit_user_record_id
         return done_event("catalog", **extra)
     except CatalogSortMissingError as exc:
-        return error_event("catalog", CODE_CATALOG_SORT_MISSING, str(exc))
+        return error_event("catalog", CODE_CATALOG_SORT_MISSING, _user_message(exc, CODE_CATALOG_SORT_MISSING))
     except LiveBindMissingError as exc:
-        return error_event("catalog", CODE_LIVE_BIND_MISSING, str(exc))
+        return error_event("catalog", CODE_LIVE_BIND_MISSING, _user_message(exc, CODE_LIVE_BIND_MISSING))
     except RuntimeError as exc:
         if str(exc) == "not authenticated":
-            return error_event("catalog", CODE_SESSION_EXPIRED, "explicit auth is required before catalog")
-        return error_event("catalog", CODE_AUTH_FAILED, str(exc)[:500])
+            return error_event("catalog", CODE_SESSION_EXPIRED, "登录状态已失效，请重新登录后再继续")
+        return error_event("catalog", CODE_AUTH_FAILED, _user_message(exc, CODE_AUTH_FAILED))
     except Exception as exc:  # noqa: BLE001
         mapped = _map_exception(exc)
         diagnostic = _record_diagnostic("catalog", mapped, str(exc)[:500], exc=exc)
         if mapped in (CODE_SESSION_EXPIRED, CODE_ACCOUNT_LOCKED):
             _reset_auth_state()
-        return error_event("catalog", mapped, str(exc)[:500], diagnostic=diagnostic or None)
+        return error_event("catalog", mapped, _user_message(exc, mapped), diagnostic=diagnostic or None)
 
 
 def _handle_vendor_probe(_cmd: dict[str, Any]) -> dict[str, Any]:
@@ -2665,7 +2682,7 @@ def _dispatch(cmd: dict[str, Any]) -> dict[str, Any]:
         return _handle_preview_probe(cmd)
     if name == "delete_assets":
         return _handle_delete_assets(cmd)
-    return error_event(name or "unknown", CODE_INVALID_REQUEST, f"unknown cmd: {name}")
+    return error_event(name or "unknown", CODE_INVALID_REQUEST, "不支持的操作")
 
 
 def run() -> int:
@@ -2692,12 +2709,13 @@ def run() -> int:
                 )
         except Exception as exc:  # noqa: BLE001
             _LOG.exception("dispatch failed: %s", str(exc)[:300])
-            event = error_event("unknown", _map_exception(exc), str(exc)[:500])
+            mapped = _map_exception(exc)
+            event = error_event("unknown", mapped, _user_message(exc, mapped))
         try:
             _write_event(event)
         except Exception as exc:  # noqa: BLE001
             # 二次兜底：写 stdout 仍失败时尽量输出 ASCII 错误行
-            fallback = error_event("unknown", "sidecar_crashed", str(exc)[:500])
+            fallback = error_event("unknown", "sidecar_crashed", "下载引擎异常退出，请重新登录后继续")
             sys.stdout.buffer.write(
                 (json.dumps(fallback, ensure_ascii=True) + "\n").encode("ascii", errors="replace")
             )

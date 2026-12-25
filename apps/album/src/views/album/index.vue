@@ -15,6 +15,7 @@ import { getLicenseState, isDeveloperLicense } from "@/api/license";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
 import { diagError } from "@/utils/diag";
+import { formatUserFacingError } from "@/utils/userError";
 import AlbumThumbCard from "./components/AlbumThumbCard.vue";
 import AlbumFileBrowser from "./components/AlbumFileBrowser.vue";
 import AlbumListHeader from "./components/AlbumListHeader.vue";
@@ -193,7 +194,7 @@ async function onRevealInExplorer(file: MediaFile) {
   try {
     await revealAlbumInExplorer(file.path);
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "在资源管理器中显示失败");
+    $feedback.message.error(formatUserFacingError(e, "在资源管理器中显示失败"));
   }
 }
 
@@ -234,7 +235,7 @@ async function pickAlbumRootFromEmpty() {
     await loadSettings();
     if (rootDir.value) await scan();
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "保存目录失败");
+    $feedback.message.error(formatUserFacingError(e, "保存目录失败"));
   }
 }
 
@@ -437,7 +438,7 @@ async function confirmBatchDeleteLocal() {
     removePaths(mediaPaths);
     $feedback.message.success(`已删除 ${files.length} 项本地文件`);
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "删除失败");
+    $feedback.message.error(formatUserFacingError(e, "删除失败"));
   } finally {
     batchDeleting.value = false;
   }

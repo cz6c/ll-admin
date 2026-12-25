@@ -98,6 +98,18 @@ class IcloudDomainMismatchError(RuntimeError):
         super().__init__(format_domain_mismatch_message(self.selected, self.required))
 
 
+class IcloudSrpInitError(RuntimeError):
+    """
+    Apple 拒绝 signin/init，或成功响应缺少 SRP 字段。
+
+    @note vendor 1.32.3 只把 401 当拒绝，其它拒绝会 KeyError('salt') 直接甩给用户。
+    """
+
+
+# vendor _authenticate_srp 在 init 成功体上直接取这些键
+_SRP_INIT_FIELDS = ("salt", "b", "c", "iteration", "protocol")
+
+
 def format_domain_mismatch_message(selected: str, required: str) -> str:
     """根域不匹配时的用户文案（产品仅 cn）。"""
     _ = selected
@@ -241,6 +253,83 @@ def _is_dsinfo_key_error(exc: BaseException) -> bool:
     return isinstance(exc, KeyError) and exc.args and exc.args[0] == "dsInfo"
 
 
+def _is_srp_init_field_error(exc: BaseException) -> bool:
+    """vendor 在 signin/init 响应上取 salt/b/c 等字段失败。"""
+    return isinstance(exc, KeyError) and bool(exc.args) and exc.args[0] in _SRP_INIT_FIELDS
+
+
+def _looks_technical_error_text(msg: str) -> bool:
+    """是否像未翻译的异常/协议原文（不应直接展示给用户）。"""
+    text = (msg or "").strip()
+    if not text:
+        return False
+    lowered = text.lower()
+    technical_markers = (
+        "keyerror",
+        "traceback",
+        "pyicloud",
+        "typeerror",
+        "valueerror",
+        "serviceerrors",
+        "exception",
+        "errno",
+        "os error",
+    )
+    if any(marker in lowered for marker in technical_markers):
+        return True
+    has_chinese = any("\u4e00" <= ch <= "\u9fff" for ch in text)
+    # 本产品用户文案均为中文；无中文的 sidecar/Apple/requests 原文一律不直接展示
+    return not has_chinese
+
+
+def user_facing_message(exc: BaseException, code: str) -> str:
+    """
+    把 sidecar 异常收成用户可读中文；诊断原文仍走 auth-diagnostic。
+
+    @param code protocol 错误码，用于无可用中文时的兜底
+    """
+    if isinstance(exc, IcloudSrpInitError) or _is_srp_init_field_error(exc):
+        return "Apple 暂时拒绝登录初始化，请稍后再试"
+    if isinstance(exc, IcloudIncompleteAuthError) or _is_dsinfo_key_error(exc):
+        return "登录会话已损坏或不完整（旧版缓存不兼容），请退出登录后重新输入密码"
+    if isinstance(exc, IcloudDomainMismatchError):
+        return str(exc)
+
+    msg = str(exc).strip()
+    lowered = msg.lower()
+    exc_type = type(exc).__name__
+    if exc_type == "PyiCloudFailedLoginException" or "-20101" in msg or "invalid email/password" in lowered:
+        return "Apple ID 或密码不正确"
+    if code == "account_locked" or "-20209" in msg:
+        return "账号可能被临时锁定，请前往 Apple 官方页面解锁后再试"
+    if code == "rate_limited":
+        return "请求过于频繁，请稍后再试"
+    if code == "network_error":
+        return "无法连接 Apple iCloud，请检查网络后重试"
+    if code == "session_expired":
+        return "登录状态已失效，请重新登录后再继续"
+    if code == "domain_mismatch":
+        return "本产品仅支持中国大陆 Apple ID（icloud.com.cn），国际区账号无法登录"
+    if code == "icloud_setup_incomplete":
+        return "iCloud 尚未在网页端完成初始设置，请先打开 icloud.com.cn 完成照片开通"
+    if msg and not _looks_technical_error_text(msg):
+        return msg[:500]
+
+    fallback = {
+        "auth_failed": "登录失败，请稍后重试",
+        "download_failed": "下载失败，请稍后重试",
+        "delete_failed": "从 iCloud 移除失败，请稍后重试",
+        "need_2fa": "登录未完成，请重新登录并完成二次验证",
+        "catalog_sort_missing": "目录缺少排序字段，无法创建下载任务",
+        "live_bind_missing": "Live Photo 缺少强绑定字段，无法创建下载任务",
+        "invalid_request": "请求无效，请稍后重试",
+        "preview_size_missing": "预览图暂不可用，请稍后重试",
+        "preview_too_large": "预览图过大，无法在线查看",
+        "sidecar_crashed": "下载引擎异常退出，请重新登录后继续",
+    }
+    return fallback.get(code, "操作失败，请稍后重试")
+
+
 def _persist_session_data(api: Any) -> None:
     """将 session_data 写回 .session 文件（丢弃 stale token 时用）。"""
     session_path = getattr(api, "session_path", None)
@@ -266,15 +355,41 @@ def load_sidecar_service_class() -> type[Any]:
     """
     返回 sidecar 专用 PyiCloudService 子类。
 
-    @note 修复 vendor authenticate() 在 stale session 上 KeyError('dsInfo') 导致 UI 显示原始 KeyError 的问题。
+    @note 修复 vendor authenticate() 在 stale session 上 KeyError('dsInfo')、以及 signin/init 缺 salt 时 KeyError 直接甩给用户的问题。
     """
     base_cls = load_service_class()
 
     class SidecarPyiCloudService(base_cls):  # type: ignore[misc,valid-type]
+        def _authenticate_srp(self, password: str) -> None:
+            """
+            覆盖 vendor SRP：init 被拒或缺 salt 时立刻再试一次，仍失败则抛中文错误。
+
+            @note Apple 对部分账号首次 signin/init 会 400/-900007 且无 salt；浏览器会马上重发。
+            @note 只重试字段缺失/解码失败；401 密码错误仍走 vendor FailedLogin，避免连打登录。
+            """
+            last_exc: BaseException | None = None
+            for attempt in range(2):
+                try:
+                    super()._authenticate_srp(password)
+                    return
+                except KeyError as exc:
+                    if not _is_srp_init_field_error(exc):
+                        raise
+                    last_exc = exc
+                except (TypeError, ValueError) as exc:
+                    # init 体不是对象，或 salt 不是合法 base64
+                    last_exc = exc
+                if attempt == 0:
+                    continue
+                break
+            raise IcloudSrpInitError("Apple 暂时拒绝登录初始化，请稍后再试") from last_exc
+
         def authenticate(self, force_refresh: bool = False) -> None:
             try:
                 super().authenticate(force_refresh)
             except KeyError as exc:
+                if _is_srp_init_field_error(exc):
+                    raise IcloudSrpInitError("Apple 暂时拒绝登录初始化，请稍后再试") from exc
                 if not _is_dsinfo_key_error(exc):
                     raise
                 # validate 复用了旧 session_token，但响应缺少 dsInfo — 清 token 后重走 SRP
@@ -531,6 +646,8 @@ def map_api_exception(exc: BaseException, *, is_2fa_required: Callable[[BaseExce
     exc_type = type(exc).__name__
     if exc_type == "IcloudIncompleteAuthError" or _is_dsinfo_key_error(exc):
         return CODE_SESSION_EXPIRED
+    if exc_type == "IcloudSrpInitError" or _is_srp_init_field_error(exc):
+        return CODE_AUTH_FAILED
     if exc_type == "IcloudDomainMismatchError":
         return CODE_DOMAIN_MISMATCH
     if is_domain_mismatch_exception(exc) and parse_required_domain(exc):

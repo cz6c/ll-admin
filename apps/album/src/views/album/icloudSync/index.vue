@@ -14,6 +14,7 @@ import IcloudSyncFooter from "./components/IcloudSyncFooter.vue";
 import IcloudSyncSettingsModal from "./components/IcloudSyncSettingsModal.vue";
 import { getAlbumSettings, saveAlbumSettings } from "@/api/album";
 import { open } from "@tauri-apps/plugin-dialog";
+import { formatUserFacingError } from "@/utils/userError";
 import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import type { CloudSyncDeleteNormalizedResult } from "../cloudSync/cloudSyncDelete";
 import { useIcloudCloudDeleteRunner } from "../cloudSync/useCloudSyncDeleteRunner";
@@ -905,7 +906,7 @@ async function pickAlbumRootFromEmpty() {
       void bootstrapCloudDrawer();
     }
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "保存目录失败");
+    $feedback.message.error(formatUserFacingError(e, "保存目录失败"));
   }
 }
 

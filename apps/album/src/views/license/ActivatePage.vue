@@ -11,6 +11,7 @@ import $feedback from "@/utils/feedback";
 import { activateLicense, getLicenseState } from "@/api/license";
 import { productConfig } from "@/config";
 import { isTauri } from "@/utils/tauri";
+import { formatUserFacingError } from "@/utils/userError";
 import logo from "@/assets/images/logo.png";
 
 defineOptions({ name: "LicenseActivate" });
@@ -53,7 +54,7 @@ onMounted(async () => {
   try {
     await loadLicenseState();
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "读取机器码失败");
+    $feedback.message.error(formatUserFacingError(e, "读取机器码失败"));
   } finally {
     loading.value = false;
   }
@@ -65,7 +66,7 @@ async function onRetryVerify() {
   try {
     await loadLicenseState(true);
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "授权校验失败");
+    $feedback.message.error(formatUserFacingError(e, "授权校验失败"));
   } finally {
     loading.value = false;
   }
@@ -84,7 +85,7 @@ async function onSubmit() {
     $feedback.message.success("激活成功");
     await router.replace("/album/icloud");
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "激活失败");
+    $feedback.message.error(formatUserFacingError(e, "激活失败"));
   } finally {
     submitting.value = false;
   }

@@ -1,5 +1,6 @@
 /**
  * 相册擦除错误 → 用户可读文案
+ * @note 未识别的英文/异常原文不直接展示
  */
 export function mapEraseErrorMessage(raw: unknown): string {
   const text = String(raw || "").trim();
@@ -13,6 +14,9 @@ export function mapEraseErrorMessage(raw: unknown): string {
   }
   if (/migan_invalid_image|migan_canvas_unavailable|migan_empty_output/i.test(text)) {
     return "擦除失败，请换一张图或刷新后重试";
+  }
+  if (!/[\u4e00-\u9fff]/.test(text) || /keyerror|traceback|exception|onnx|protobuf/i.test(text)) {
+    return "擦除失败，请稍后重试";
   }
   return text.length > 80 ? `${text.slice(0, 80)}…` : text;
 }

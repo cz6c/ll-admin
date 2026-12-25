@@ -13,6 +13,7 @@ import {
   type CloudSyncDeleteProgress,
   type CloudSyncDeleteSummary
 } from "./cloudSyncDelete";
+import { formatUserFacingError } from "@/utils/userError";
 
 export type CloudSyncDeleteRunnerPhase = "idle" | "running" | "done";
 
@@ -85,7 +86,7 @@ function _useCloudSyncDeleteRunner() {
 
     const items = [...options.items];
     const ids = items.map(i => i.assetId);
-    const formatError = options.formatError ?? ((e: unknown) => (e instanceof Error ? e.message : String(e) || "移除失败"));
+    const formatError = options.formatError ?? ((e: unknown) => formatUserFacingError(e, "移除失败"));
 
     let unlisten: UnlistenFn | null = null;
     try {

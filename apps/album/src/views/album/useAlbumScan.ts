@@ -8,6 +8,7 @@ import { diagError, invokeLogged as invoke } from "@/utils/diag";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ComputedRef, Ref } from "vue";
 import $feedback from "@/utils/feedback";
+import { formatUserFacingError } from "@/utils/userError";
 import {
   ALBUM_SCAN_PROGRESS_EVENT,
   ALBUM_THUMB_READY_EVENT,
@@ -157,7 +158,7 @@ export function useAlbumScan(options: UseAlbumScanOptions) {
       groups.value = result;
       if (!silent) onScanComplete();
     } catch (e: unknown) {
-      const message = typeof e === "string" ? e : "扫描失败";
+      const message = formatUserFacingError(e, "扫描失败");
       if (silent) {
         diagError("album.scan: keep-alive rescan failed: " + message);
       } else {

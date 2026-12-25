@@ -6,6 +6,7 @@
 import { ensureAlbumPlayback } from "@/api/album";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { isTauri } from "@/utils/tauri";
+import { formatUserFacingError } from "@/utils/userError";
 
 /**
  * 解析可在 WebView 播放的视频 src（HEVC 会先转码）
@@ -56,7 +57,7 @@ export function useAlbumPlaybackSrc(sourcePath: Ref<string | undefined>) {
         }
       } catch (e: unknown) {
         if (currentId !== requestId) return;
-        error.value = typeof e === "string" ? e : "视频播放准备失败";
+        error.value = formatUserFacingError(e, "视频播放准备失败");
         playbackPath.value = "";
         width.value = undefined;
         height.value = undefined;

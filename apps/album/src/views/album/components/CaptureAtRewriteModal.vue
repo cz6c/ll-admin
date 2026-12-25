@@ -10,6 +10,7 @@ import type { Dayjs } from "dayjs";
 import type Sortable from "sortablejs";
 import { setAlbumCaptureAt, type AlbumPathRename, type AlbumSetCaptureAtResult } from "@/api/album";
 import $feedback from "@/utils/feedback";
+import { formatUserFacingError } from "@/utils/userError";
 import AlbumThumbMedia from "./AlbumThumbMedia.vue";
 import type { MediaFile } from "../types";
 
@@ -310,7 +311,7 @@ async function onSave() {
     open.value = false;
     emit("saved", result.renames ?? []);
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "保存失败");
+    $feedback.message.error(formatUserFacingError(e, "保存失败"));
   } finally {
     submitting.value = false;
   }

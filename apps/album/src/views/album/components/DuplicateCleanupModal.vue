@@ -4,6 +4,7 @@ import DuplicateGroupCard from "./DuplicateGroupCard.vue";
 import { deleteAlbumLocal, findAlbumLocalDuplicates, getAlbumRootDir } from "@/api/album";
 import { DUP_LIST_SCROLL_KEY } from "../duplicateListScroll";
 import $feedback from "@/utils/feedback";
+import { formatUserFacingError } from "@/utils/userError";
 import type { DuplicateGroup, DuplicateLegacyItem, DuplicateMatchConfidence } from "../types";
 
 const open = defineModel<boolean>("open", { default: false });
@@ -142,7 +143,7 @@ async function loadGroups() {
     groups.value = result;
     selectedPaths.value = new Set(defaultSelectedPaths(result));
   } catch (e: unknown) {
-    $feedback.message.error(typeof e === "string" ? e : "扫描重复文件失败");
+    $feedback.message.error(formatUserFacingError(e, "扫描重复文件失败"));
   } finally {
     loading.value = false;
   }
@@ -286,7 +287,7 @@ async function onDeleteSelected() {
     $feedback.message.success(`已删除 ${paths.length} 项`);
     emit("deleted");
   } catch (e: unknown) {
-    $feedback.message.error(typeof e === "string" ? e : "删除失败");
+    $feedback.message.error(formatUserFacingError(e, "删除失败"));
     throw e;
   } finally {
     deleting.value = false;

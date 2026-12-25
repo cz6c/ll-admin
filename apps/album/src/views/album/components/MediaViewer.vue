@@ -13,6 +13,7 @@ import MediaViewerFilmstrip from "./MediaViewerFilmstrip.vue";
 import { useAlbumPlaybackSrc } from "@/composables/useAlbumPlayback";
 import { nudgeAlbumPlayback, revealAlbumInExplorer, saveAlbumCopy } from "@/api/album";
 import $feedback from "@/utils/feedback";
+import { formatUserFacingError } from "@/utils/userError";
 import { getInpaintEngine } from "../erase/inpaintEngine";
 import { mapEraseErrorMessage } from "../erase/eraseErrors";
 import ImageCompareSlider from "../restore/ImageCompareSlider.vue";
@@ -140,7 +141,7 @@ async function revealCurrentInExplorer() {
   try {
     await revealAlbumInExplorer(path);
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : String(e) || "在资源管理器中显示失败");
+    $feedback.message.error(formatUserFacingError(e, "在资源管理器中显示失败"));
   }
 }
 
@@ -603,7 +604,7 @@ async function saveRestore() {
     exitRestoreMode();
     emit("erasedSaved", saved);
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : "保存失败");
+    $feedback.message.error(formatUserFacingError(e, "保存失败"));
   } finally {
     $feedback.closeLoading();
   }
@@ -691,7 +692,7 @@ async function saveErase() {
     exitEraseMode();
     emit("erasedSaved", saved);
   } catch (e) {
-    $feedback.message.error(e instanceof Error ? e.message : "保存失败");
+    $feedback.message.error(formatUserFacingError(e, "保存失败"));
   } finally {
     $feedback.closeLoading();
   }

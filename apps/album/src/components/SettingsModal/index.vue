@@ -14,6 +14,7 @@ import { useCsSettingsModal } from "@/composables/useCsSettingsModal";
 import { isTauri } from "@/utils/tauri";
 import { diagError, invokeLogged as invoke } from "@/utils/diag";
 import $feedback from "@/utils/feedback";
+import { formatUserFacingError } from "@/utils/userError";
 import dayjs from "dayjs";
 
 defineOptions({ name: "SettingsModal" });
@@ -49,8 +50,7 @@ async function load() {
     await loadPreviewCacheStats();
     await loadAppVersion();
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
-    $feedback.message.error(msg);
+    $feedback.message.error(formatUserFacingError(e, "读取设置失败"));
   } finally {
     loading.value = false;
   }
@@ -109,8 +109,7 @@ async function onClearPreviewCache() {
     previewCacheBytes.value = stats.bytes || 0;
     $feedback.message.success("预览缓存已清理，刷新相册后会重新生成");
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
-    $feedback.message.error(msg || "清理预览缓存失败");
+    $feedback.message.error(formatUserFacingError(e, "清理预览缓存失败"));
   } finally {
     previewCacheBusy.value = false;
   }
@@ -124,7 +123,7 @@ async function loadAlbumSettings() {
   } catch (e) {
     diagError("ui settings: failed to load album settings: " + String(e));
     if (isTauri()) {
-      $feedback.message.error(e instanceof Error ? e.message : String(e));
+      $feedback.message.error(formatUserFacingError(e, "读取相册设置失败"));
     }
   }
 }
@@ -190,8 +189,7 @@ async function onSave() {
     $feedback.message.success("已保存");
     await notifySaved();
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
-    $feedback.message.error(msg);
+    $feedback.message.error(formatUserFacingError(e, "保存失败"));
   } finally {
     saving.value = false;
   }
@@ -210,8 +208,7 @@ async function saveAlbumSettings(): Promise<boolean> {
     await invoke("album_save_settings", { settings: albumPayload });
     return true;
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e) || "保存失败";
-    $feedback.message.error(msg);
+    $feedback.message.error(formatUserFacingError(e, "保存失败"));
     return false;
   }
 }
@@ -244,8 +241,7 @@ async function onExportDiag() {
     await exportDiagPackage(dest);
     $feedback.message.success("诊断包已导出");
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
-    $feedback.message.error(msg || "导出诊断包失败");
+    $feedback.message.error(formatUserFacingError(e, "导出诊断包失败"));
   } finally {
     diagBusy.value = false;
   }
@@ -258,8 +254,7 @@ async function onOpenLogDir() {
   try {
     await openDiagLogDir();
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
-    $feedback.message.error(msg || "打开日志目录失败");
+    $feedback.message.error(formatUserFacingError(e, "打开日志目录失败"));
   } finally {
     diagBusy.value = false;
   }

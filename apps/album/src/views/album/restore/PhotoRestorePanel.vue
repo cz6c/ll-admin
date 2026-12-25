@@ -6,6 +6,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { hasCachedModel } from "./modelCache";
+import { formatUserFacingError } from "@/utils/userError";
 import { ensureRestoreModelBuffer } from "./modelDownloads";
 import {
   DEFAULT_RESTORE_MODEL_ID,
@@ -214,7 +215,8 @@ async function startRestore() {
       return;
     }
     phase.value = "error";
-    errorText.value = e instanceof Error ? e.message : "修复失败";
+    const raw = e instanceof Error ? e.message : String(e ?? "");
+    errorText.value = /restore_model_|failed to fetch/i.test(raw) ? "修复模型未就绪，请检查网络后重试" : formatUserFacingError(e, "修复失败");
     statusText.value = "修复失败";
   } finally {
     if (gen === runGen) emit("update:busy", false);

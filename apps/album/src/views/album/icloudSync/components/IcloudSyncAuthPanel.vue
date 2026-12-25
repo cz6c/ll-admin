@@ -71,9 +71,8 @@ const accountSwitchPending = computed(() => {
 function applyAuthFailure(result: IcloudSyncLoginResult) {
   const code = result.errorCode?.trim() || "auth_failed";
   const detail = result.detail?.trim() ?? "";
-  // 诊断落盘后 exceptionDetail 更完整；短 message 可能被截断
-  const diagDetail = result.diagnostic?.exceptionDetail?.trim() || result.diagnostic?.exceptionType?.trim() || "";
-  const rawForFormat = detail ? `${code}: ${detail}` : diagDetail ? `${code}: ${diagDetail}` : code;
+  // 诊断 exceptionDetail 只落盘，不进 toast，避免 KeyError / Python 链甩给用户
+  const rawForFormat = detail ? `${code}: ${detail}` : code;
   const message = formatIcloudSyncError(rawForFormat);
   $feedback.message.error(message);
 

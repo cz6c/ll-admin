@@ -174,6 +174,7 @@ fn build_media_file(root: &str, file_path: &Path) -> Result<MediaFile, String> {
     origin_asset_id: None,
     origin_account: None,
     origin_album: None,
+    origin_filename: None,
     added_at: None,
     latitude: None,
     longitude: None,

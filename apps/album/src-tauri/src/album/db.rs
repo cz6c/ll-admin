@@ -60,7 +60,7 @@ fn table_exists(conn: &Connection, table: &str) -> Result<bool, String> {
   Ok(exists)
 }
 
-/// 空库建终态表（含指纹、来源、拍摄时间列）。已有库不走此函数
+/// 空库建终态表（含指纹、来源、源文件名、拍摄时间列）。已有库不走此函数
 fn create_schema(conn: &Connection) -> Result<(), String> {
   conn
     .execute_batch(
@@ -93,6 +93,7 @@ fn create_schema(conn: &Connection) -> Result<(), String> {
         origin_asset_id TEXT,
         origin_account TEXT,
         origin_album TEXT,
+        origin_filename TEXT,
         added_at TEXT,
         latitude REAL,
         longitude REAL
@@ -169,7 +170,7 @@ pub fn load_groups(conn: &Connection, root: &str) -> Result<Vec<MediaGroup>, Str
     .prepare(
       "SELECT path, name, kind, size, modified, ext, thumb_path, preview_path, playback_path, video_path, rel_dir,
               capture_at, camera, width, height, capture_at_source, capture_at_probed,
-              origin, origin_asset_id, origin_account, origin_album, added_at, latitude, longitude,
+              origin, origin_asset_id, origin_account, origin_album, origin_filename, added_at, latitude, longitude,
               duration_ms
        FROM media WHERE root = ?1 ORDER BY rel_dir, name",
     )
@@ -224,11 +225,13 @@ pub fn load_groups(conn: &Connection, root: &str) -> Result<Vec<MediaGroup>, Str
       let origin_account = origin_account.filter(|s| !s.trim().is_empty());
       let origin_album: Option<String> = row.get(20)?;
       let origin_album = origin_album.filter(|s| !s.trim().is_empty());
-      let added_at: Option<String> = row.get(21)?;
+      let origin_filename: Option<String> = row.get(21)?;
+      let origin_filename = origin_filename.filter(|s| !s.trim().is_empty());
+      let added_at: Option<String> = row.get(22)?;
       let added_at = added_at.filter(|s| !s.trim().is_empty());
-      let latitude: Option<f64> = row.get(22)?;
-      let longitude: Option<f64> = row.get(23)?;
-      let duration_ms = row.get::<_, Option<i64>>(24)?.map(|v| v.max(0) as u64);
+      let latitude: Option<f64> = row.get(23)?;
+      let longitude: Option<f64> = row.get(24)?;
+      let duration_ms = row.get::<_, Option<i64>>(25)?.map(|v| v.max(0) as u64);
       Ok((rel_dir.clone(), dir_name, MediaFile {
         path: row.get(0)?,
         name: row.get(1)?,
@@ -252,6 +255,7 @@ pub fn load_groups(conn: &Connection, root: &str) -> Result<Vec<MediaGroup>, Str
         origin_asset_id,
         origin_account,
         origin_album,
+        origin_filename,
         added_at,
         latitude,
         longitude,
@@ -339,12 +343,12 @@ fn upsert_media_impl(
       INSERT INTO media(
         path, root, rel_dir, name, kind, size, modified, ext,
         thumb_path, preview_path, playback_path, video_path, scanned_at, fail_count,
-        origin, origin_asset_id, origin_account, origin_album, added_at, latitude, longitude,
+        origin, origin_asset_id, origin_account, origin_album, origin_filename, added_at, latitude, longitude,
         capture_at, capture_at_source, capture_at_probed, camera, width, height
       ) VALUES (
         ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,
-        ?14,?15,?16,?17,?18,?19,?20,
-        ?21,?22,?23,?24,?25,?26
+        ?14,?15,?16,?17,?18,?19,?20,?21,
+        ?22,?23,?24,?25,?26,?27
       )
       ON CONFLICT(path) DO UPDATE SET
         root=excluded.root, rel_dir=excluded.rel_dir, name=excluded.name,
@@ -412,6 +416,8 @@ fn upsert_media_impl(
         origin_asset_id = COALESCE(excluded.origin_asset_id, media.origin_asset_id),
         origin_account = COALESCE(excluded.origin_account, media.origin_account),
         origin_album = COALESCE(excluded.origin_album, media.origin_album),
+        -- 扫描不带源名；仅下载入库写入，避免二次扫描把已存原名冲掉
+        origin_filename = COALESCE(excluded.origin_filename, media.origin_filename),
         added_at = COALESCE(excluded.added_at, media.added_at),
         latitude = COALESCE(excluded.latitude, media.latitude),
         longitude = COALESCE(excluded.longitude, media.longitude)
@@ -434,6 +440,7 @@ fn upsert_media_impl(
         file.origin_asset_id,
         file.origin_account,
         file.origin_album,
+        file.origin_filename,
         file.added_at,
         file.latitude,
         file.longitude,
@@ -767,6 +774,12 @@ pub fn upsert_media_from_sync(
     origin_asset_id: nonempty(&item.origin_asset_id),
     origin_account: nonempty(&item.origin_account),
     origin_album: item.origin_album.clone(),
+    origin_filename: item
+      .origin_filename
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(str::to_string),
     added_at: item.added_at.clone(),
     latitude: item.latitude,
     longitude: item.longitude,

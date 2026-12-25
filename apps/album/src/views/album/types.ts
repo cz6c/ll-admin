@@ -82,6 +82,8 @@ export interface MediaFile {
   originAssetId?: string;
   originAccount?: string;
   originAlbum?: string;
+  /** 云侧原始文件名；旧下载未回填时为空 */
+  originFilename?: string;
   addedAt?: string;
   latitude?: number;
   longitude?: number;

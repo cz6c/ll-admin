@@ -17,7 +17,7 @@ SQLite 无标准表/列 COMMENT；用本文当描述 SSOT。
 | **media.db** | `<appData>/album/media.db` | 本地相册根上的文件索引、缩略图/代理缓存路径、展示用 meta |
 | **state.db** | `<appData>/icloud-sync/state.db` | iCloud 账号下的**同步资源注册表**（`assets`）与下载态 |
 
-跨库关联（非 FK）：iCloud **下载成功**时把云侧身份写入 `media.origin*`（见下表 `origin_album` ↔ `assets.catalog_scope`）；之后 **media 与 sync 解耦**（不再为 capture 反查 `dest_path`）。`media.path` 与 `assets.dest_path` 仅在「仍已同步且未硬删」时可能重合。
+跨库关联（非 FK）：iCloud **下载成功**时把云侧身份写入 `media.origin*`（见下表 `origin_album` ↔ `assets.catalog_scope`，以及 `origin_filename` ← `assets.original_filename`）；之后 **media 与 sync 解耦**（不再为 capture 反查 `dest_path`）。`media.path` 与 `assets.dest_path` 仅在「仍已同步且未硬删」时可能重合。已有 `media.db` 加列见 `scripts/migrateOriginFilename.py`，打开库时不自动 ALTER。
 
 **任务不在 SQLite：** 同步 / catalog 任务头存在进程内存（`icloud_sync/job_mem.rs`）；进程退出后任务消失，不能从 DB 续传。**已删除 `jobs` 表**，新库也不再建。
 
@@ -47,6 +47,7 @@ SQLite 无标准表/列 COMMENT；用本文当描述 SSOT。
 | `origin` / `origin_account` | 同步下载入库时的来源身份（catalog 刷新**不**改本表）；**兼作图库键**，`(origin, origin_account)` 唯一标识一个来源图库：`icloud`+Apple ID、`qzone`+uin、纯本地文件 `local`+`_local` |
 | `origin_asset_id` | 云侧 `asset_id`（去重/正本等）；与 `state.assets.asset_id` 对应 |
 | `origin_album` | **子范围标签**（不参与图库切换键）：iCloud 下载时由 `assets.catalog_scope` 写入，见下表。本地扫描 / 非 iCloud 源多为 NULL |
+| `origin_filename` | 云侧原始文件名。下载入库时从 `assets.original_filename` 写入；catalog 硬删 `assets` 行后仍保留，供必须用源名的用户恢复。旧下载未回填则为 NULL |
 | `added_at` / `latitude` / `longitude` | 下载时从云侧 catalog 带入（仅补空） |
 | `width` / `height` | 栅格=文件头或解码；HEIC=预览 JPEG；单独视频=ffmpeg 探测（时长回填或打开兜底） |
 | `content_hash` / `hash_algo` | 重复清理用 BLAKE3 |

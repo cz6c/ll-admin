@@ -552,6 +552,14 @@ fn icloud_ingress_item(
       super::types::CatalogScope::Shared => Some("Shared".into()),
       super::types::CatalogScope::Library => None,
     },
+    origin_filename: {
+      let name = asset.original_filename.trim();
+      if name.is_empty() {
+        None
+      } else {
+        Some(name.to_string())
+      }
+    },
     origin_capture_at: asset.capture_at.clone(),
     added_at: asset.added_at.clone(),
     latitude: asset.latitude,

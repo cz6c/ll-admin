@@ -183,6 +183,7 @@ fn scan_all_media(root: &Path) -> Vec<MediaFile> {
       origin_asset_id: None,
       origin_account: None,
       origin_album: None,
+      origin_filename: None,
       added_at: None,
       latitude: None,
       longitude: None,

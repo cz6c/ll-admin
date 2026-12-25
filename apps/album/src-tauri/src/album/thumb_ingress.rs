@@ -1,5 +1,5 @@
 //! 同步落盘后的相册 media 静默入库
-//! 职责：iCloud/QQ 下载成功后 upsert media.db（origin / capture_at）；**不**入出图 pending、**不**启 worker
+//! 职责：iCloud/QQ 下载成功后 upsert media.db（origin / origin_filename / capture_at）；**不**入出图 pending、**不**启 worker
 //! 适用：同步为旁路任务，底下宫格浏览不被「加载文件」进度打扰；用户点刷新 `album_scan` 再出图并挂列表
 //! @note 下载即 upsert media（与 sync 表此后断层）；缩略图由下次 album_scan 的 pipeline 从缺图列表 seed
 

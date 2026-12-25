@@ -101,6 +101,8 @@ pub struct MediaFile {
   pub origin_account: Option<String>,
   /// QQ 相册名等
   pub origin_album: Option<String>,
+  /// 云侧原始文件名；落盘名是时间+哈希，恢复原名时读本列。旧行未回填则为空
+  pub origin_filename: Option<String>,
   /// iCloud 加入图库时间
   pub added_at: Option<String>,
   pub latitude: Option<f64>,
@@ -120,6 +122,8 @@ pub struct SyncedMediaIngress {
   pub origin_asset_id: String,
   pub origin_account: String,
   pub origin_album: Option<String>,
+  /// 云侧原始文件名（assets.original_filename）；下载入库后 catalog 硬删也不丢
+  pub origin_filename: Option<String>,
   /// 云端 catalog 拍摄时间；写入本表时 source=`origin`
   pub origin_capture_at: Option<String>,
   pub added_at: Option<String>,

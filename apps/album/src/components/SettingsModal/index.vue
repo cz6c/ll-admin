@@ -323,8 +323,7 @@ watch(visible, open => {
               </div>
             </template>
             <p class="mt-0 mb-16px text-12px leading-normal text-[var(--color-text-tertiary)]">
-              软件会在本机另外生成 HEIC 预览图和视频播放文件，方便在 Windows 上查看。 浏览尚未同步到本机的 iCloud
-              照片时，也会留下预览缓存。相册文件夹里的原件不会被改写。
+              软件会在本机生成 HEIC 预览图和视频播放文件，方便在 Windows 上查看。 清空预览缓存会影响相册预览速度。
             </p>
             <div class="flex flex-wrap items-center gap-16px">
               <span class="text-14px">当前占用 {{ formatPreviewCacheSize(previewCacheBytes) }}</span>

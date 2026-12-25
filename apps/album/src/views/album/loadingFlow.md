@@ -23,7 +23,7 @@
 ④ 播放 playback     H.264 代理或「源即可播」结论         → 打开灯箱时生成；邻项提前准备
 ```
 
-双模式：`gallery` 按日宫格 + 图库筛 + 年份轴；`files` 面包屑 + 当前层文件夹/媒体（`AlbumFileBrowser`）。discover 仍全库扁平；**排序/筛选只在前端**（`capture_at` 升序；无拍摄时间沉底；**不用** `modified`）；Rust 不排拍摄序。图库键 `origin`+`origin_account`。批量：更多菜单进意图 → 勾选/框选 → 执行（`useAlbumModeSelect`）。改拍摄时间可覆盖已有值（`source=user`，同步风格文件名前缀；EXIF 勾选才写）。
+双模式：`gallery` 按日宫格 + 年份轴；`files` 面包屑 + 当前层文件夹/媒体（`AlbumFileBrowser`）。discover 仍全库扁平；**排序只在前端**（`capture_at` 降序；无拍摄时间沉底；**不用** `modified`）；Rust 不排拍摄序。工具栏「合计 / 图片 / 视频 / 实况」始终按全库统计，不随当前目录变化。图库键 `origin`+`origin_account` 仅用于同步角标与来源展示。批量：更多菜单进意图 → 勾选/框选 → 执行（`useAlbumModeSelect`）。改拍摄时间可覆盖已有值（`source=user`，同步风格文件名前缀；EXIF 勾选才写）。
 
 | 对象 | ④ 时机 | 说明 |
 |------|--------|------|

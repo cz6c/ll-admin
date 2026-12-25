@@ -1,7 +1,7 @@
 <!--
   相册主页 — 图库 / 文件资源双模式
-  职责：扫描根目录；图库模式按日宫格+图库筛+年份轴；文件模式面包屑+当前目录列表；两模式可切换
-  主流程：discover 全库 → 图库筛（仅图库模式）→ 宫格挂最新年或 cwd 列表；
+  职责：扫描根目录；图库模式按日宫格+年份轴；文件模式面包屑+当前目录列表；两模式可切换
+  主流程：discover 全库 → 宫格挂最新年或 cwd 列表；工具栏统计始终用全库合计；
   keep-alive：离开本页保留列表与滚动；回前台 scan(false) 按 dirty 决定是否重扫，已有列表时静默更新
   首启：未设根目录时可先选保存目录；备份入口在 iCloud 主页；本页可返回 iCloud
   开发者档位：工具栏「更多」提供修改拍摄时间 / 批量删除；右键仅保留在资源管理器中显示
@@ -29,7 +29,6 @@ import {
   normalizeAlbumRelDir,
   type AlbumRelDir
 } from "./albumFileBrowser";
-import { collectLibraryOptions, matchesLibrary } from "./albumLibrary";
 import { buildAlbumYearAxis, filterFilesByYearKeys } from "./albumYearAxis";
 import { buildAlbumDayLayout, DAY_HEADER_HEIGHT, findDaySectionAt, sliceVisibleDayLayout } from "./albumDayLayout";
 import MediaViewer from "./components/MediaViewer.vue";
@@ -87,18 +86,6 @@ const viewMode = ref<AlbumViewMode>(readStoredViewMode());
 /** 文件模式当前目录（`.` = 相册根） */
 const cwdRel = ref<AlbumRelDir>(".");
 
-/**
- * 图库筛选（null=全部图库；仅图库模式展示与生效）
- * allow-clear 会把 a-select 写成 undefined；matchesLibrary 只认 null 为全部，须收回 null
- */
-const libraryFilter = ref<string | null>(null);
-watch(
-  libraryFilter,
-  value => {
-    if (value == null && libraryFilter.value !== null) libraryFilter.value = null;
-  },
-  { flush: "sync" }
-);
 /** 改拍摄时间弹窗（开发者「更多」入口） */
 const captureRewriteOpen = ref(false);
 /**
@@ -121,12 +108,9 @@ const pathIndex = computed(() => {
 /** 相册根下全部媒体（各目录 group 扁平合并） */
 const allMediaFiles = computed<MediaFile[]>(() => groups.value.flatMap(g => g.files));
 
-/** 图库下拉：当前已入库文件按 (origin, originAccount) 去重 */
-const librarySelectOptions = computed(() => collectLibraryOptions(allMediaFiles.value));
-
 /**
  * 拍摄时间排序键：可解析 captureAt → ms；空/不可解析 → null（不用 modified）
- * 宫格排序唯一真源在前端：与筛选同处；Rust discover 不再排拍摄序
+ * 宫格排序唯一真源在前端；Rust discover 不再排拍摄序
  */
 function mediaTimeSortKey(file: MediaFile): number | null {
   const raw = file.captureAt?.trim();
@@ -137,14 +121,9 @@ function mediaTimeSortKey(file: MediaFile): number | null {
   return null;
 }
 
-/** 图库模式：仅图库筛（文件模式另用全库索引，无图库筛） */
-function matchesGalleryFilter(file: MediaFile): boolean {
-  return matchesLibrary(file, libraryFilter.value);
-}
-
-/** 图库过滤 + 拍摄时间降序新→旧；无拍摄时间沉底再比文件名 */
+/** 拍摄时间降序新→旧；无拍摄时间沉底再比文件名 */
 const filteredFiles = computed<MediaFile[]>(() => {
-  return [...allMediaFiles.value].filter(matchesGalleryFilter).sort((a, b) => {
+  return [...allMediaFiles.value].sort((a, b) => {
     const ta = mediaTimeSortKey(a);
     const tb = mediaTimeSortKey(b);
     if (ta != null && tb != null) {
@@ -157,33 +136,33 @@ const filteredFiles = computed<MediaFile[]>(() => {
   });
 });
 
-/** 文件模式：扫描索引派生的目录树（全库、不做图库筛） */
+/** 文件模式：扫描索引派生的目录树（全库） */
 const dirIndex = computed(() => buildAlbumDirIndex(allMediaFiles.value));
 const cwdListing = computed(() => listAlbumCwd(dirIndex.value, cwdRel.value));
 const cwdFolders = computed(() => cwdListing.value.folders);
 const cwdFiles = computed(() => cwdListing.value.files);
 const fileBreadcrumbs = computed(() => buildAlbumBreadcrumb(cwdRel.value));
 
-/** 当前模式用于统计 / 灯箱邻接的媒体列表 */
+/** 当前模式用于灯箱邻接的媒体列表：宫格为全库排序，文件为当前目录 */
 const activeMediaFiles = computed(() => (viewMode.value === "gallery" ? filteredFiles.value : cwdFiles.value));
 
 /**
- * 当前列表统计：合计 + 图 / 视频 / 实况
+ * 工具栏统计：始终按全库合计，不随宫格年份窗口或文件模式当前目录变化
  */
-const filteredStats = computed(() => {
+const albumStats = computed(() => {
   let image = 0;
   let video = 0;
   let live = 0;
-  for (const f of activeMediaFiles.value) {
+  for (const f of allMediaFiles.value) {
     if (f.kind === "video") video += 1;
     else if (f.kind === "livephoto") live += 1;
     else image += 1;
   }
-  return { total: activeMediaFiles.value.length, image, video, live };
+  return { total: allMediaFiles.value.length, image, video, live };
 });
 
-const filteredStatsText = computed(() => {
-  const s = filteredStats.value;
+const albumStatsText = computed(() => {
+  const s = albumStats.value;
   return `合计 ${s.total} · 图片 ${s.image} · 视频 ${s.video} · 实况 ${s.live}`;
 });
 
@@ -277,7 +256,7 @@ const cols = computed(() => gridLayout.value.cols);
 const thumbSize = computed(() => gridLayout.value.thumbSize);
 const rowHeight = computed(() => gridLayout.value.rowHeight);
 
-/** 图库全库筛选结果；左侧轴用这份，不随年份窗口变 */
+/** 图库全库排序结果；左侧轴用这份，不随年份窗口变 */
 const catalogFiles = computed<MediaFile[]>(() => filteredFiles.value);
 const yearAxis = computed(() => buildAlbumYearAxis(catalogFiles.value));
 
@@ -302,7 +281,6 @@ const { onGalleryDataReloaded, focusYear, revealFilePath, onAlbumYearKey, onGall
   scrollEl,
   scrollTop,
   viewportHeight,
-  libraryFilter,
   captureRewriteOpen,
   viewerOpen,
   duplicateModalOpen,
@@ -369,10 +347,6 @@ watch(viewMode, (mode, prev) => {
   }
 });
 
-watch(libraryFilter, () => {
-  if (viewMode.value === "gallery") exitIntent();
-});
-
 watch(cwdRel, () => {
   if (viewMode.value === "files") exitIntent();
 });
@@ -393,7 +367,7 @@ function toggleViewMode() {
 const viewModeToggleTitle = computed(() => (viewMode.value === "gallery" ? "切换到文件模式" : "切换到图库模式"));
 
 const viewModeToggleIcon = computed(() => (viewMode.value === "gallery" ? "ant-design:folder-outlined" : "ant-design:appstore-outlined"));
-/** 可开意图的媒体数：图库=当前图库筛结果；文件=cwd 含子树 */
+/** 可开意图的媒体数：图库=全库；文件=cwd 含子树 */
 const intentCatalogCount = computed(() =>
   viewMode.value === "gallery" ? catalogFiles.value.length : collectMediaUnderDir(dirIndex.value, cwdRel.value).length
 );
@@ -656,11 +630,9 @@ onBeforeUnmount(() => {
         <!-- 宫格视图没有表格，头部仍在内容上方；文件视图的头部放进 AlbumFileBrowser 的 vxe-grid top 插槽 -->
         <AlbumListHeader
           v-if="viewMode === 'gallery'"
-          v-model:library-filter="libraryFilter"
           :view-mode="viewMode"
-          :library-select-options="librarySelectOptions"
           :file-breadcrumbs="fileBreadcrumbs"
-          :filtered-stats-text="filteredStatsText"
+          :album-stats-text="albumStatsText"
           :view-mode-toggle-title="viewModeToggleTitle"
           :view-mode-toggle-icon="viewModeToggleIcon"
           :loading="loading"
@@ -686,7 +658,7 @@ onBeforeUnmount(() => {
           <AlbumYearAxis v-if="yearAxis.length > 0" :years="yearAxis" :active-year-key="activeYearKey" @select="focusYear" />
           <div class="album-grid-wrap">
             <div ref="scrollEl" class="album-scroll" :class="{ 'is-marquee': marqueeActive }" @pointerdown="onAlbumPointerDown" @dragstart="onGalleryDragStart">
-              <a-empty v-if="catalogFiles.length === 0" description="无匹配的媒体文件" class="state-empty-inline" />
+              <a-empty v-if="catalogFiles.length === 0" description="没有可显示的照片" class="state-empty-inline" />
               <div v-else ref="canvasEl" class="thumb-canvas" :style="{ height: totalHeight + 'px' }">
                 <div v-for="section in visibleSections" :key="`day-${section.key}`" class="day-header" :style="dayHeaderStyle(section.headerTop)">
                   {{ section.label }}
@@ -723,11 +695,9 @@ onBeforeUnmount(() => {
         >
           <template #top>
             <AlbumListHeader
-              v-model:library-filter="libraryFilter"
               :view-mode="viewMode"
-              :library-select-options="librarySelectOptions"
               :file-breadcrumbs="fileBreadcrumbs"
-              :filtered-stats-text="filteredStatsText"
+              :album-stats-text="albumStatsText"
               :view-mode-toggle-title="viewModeToggleTitle"
               :view-mode-toggle-icon="viewModeToggleIcon"
               :loading="loading"

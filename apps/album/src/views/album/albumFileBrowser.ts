@@ -47,7 +47,7 @@ export function normalizeAlbumRelDir(rel?: string): AlbumRelDir {
 
 /**
  * 从已扫描媒体建目录索引（含中间空段文件夹节点）
- * @param files 全库媒体（文件模式不做图库筛）
+ * @param files 全库媒体
  */
 export function buildAlbumDirIndex(files: MediaFile[]): AlbumDirIndex {
   const knownDirs = new Set<AlbumRelDir>(["."]);

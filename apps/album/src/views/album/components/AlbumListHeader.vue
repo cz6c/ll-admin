@@ -1,6 +1,6 @@
 <!--
   本地相册列表头部 — 工具栏 + 缩略图生成进度
-  职责：宫格视图的图库筛选 / 文件视图的路径面包屑、统计文字、返回 iCloud、视图切换、清理重复、刷新；
+  职责：文件视图的路径面包屑、全库统计文字、返回 iCloud、视图切换、清理重复、刷新；
         开发者档位下提供「更多」：修改拍摄时间 / 批量删除（意图先行）
   适用：album/index.vue；宫格视图直接放在内容上方，文件视图经 AlbumFileBrowser 的 top 插槽放进 vxe-grid 顶部
 -->
@@ -14,9 +14,8 @@ defineOptions({ name: "AlbumListHeader" });
 withDefaults(
   defineProps<{
     viewMode: AlbumViewMode;
-    librarySelectOptions: { value: string; label: string }[];
     fileBreadcrumbs: AlbumBreadcrumbCrumb[];
-    filteredStatsText: string;
+    albumStatsText: string;
     viewModeToggleTitle: string;
     viewModeToggleIcon: string;
     loading: boolean;
@@ -42,8 +41,6 @@ withDefaults(
   }
 );
 
-const libraryFilter = defineModel<string | null>("libraryFilter", { default: null });
-
 const emit = defineEmits<{
   navigate: [relPath: AlbumRelDir];
   goIcloud: [];
@@ -63,15 +60,7 @@ function onBatchMenuClick(info: { key: string | number }) {
 
 <template>
   <div class="album-toolbar">
-    <a-select
-      v-if="viewMode === 'gallery'"
-      v-model:value="libraryFilter"
-      class="album-library-filter"
-      allow-clear
-      placeholder="全部图库"
-      :options="librarySelectOptions"
-    />
-    <nav v-else class="album-file-crumbs" aria-label="当前路径">
+    <nav v-if="viewMode !== 'gallery'" class="album-file-crumbs" aria-label="当前路径">
       <template v-for="(crumb, idx) in fileBreadcrumbs" :key="crumb.relPath">
         <span v-if="idx > 0" class="crumb-sep" aria-hidden="true">/</span>
         <button
@@ -85,7 +74,7 @@ function onBatchMenuClick(info: { key: string | number }) {
         </button>
       </template>
     </nav>
-    <span class="album-stats" :title="filteredStatsText">{{ filteredStatsText }}</span>
+    <span class="album-stats" :title="albumStatsText">{{ albumStatsText }}</span>
     <div class="album-toolbar-actions">
       <a-button type="default" title="返回 iCloud" @click="emit('goIcloud')">
         <template #icon>
@@ -169,10 +158,6 @@ function onBatchMenuClick(info: { key: string | number }) {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.album-library-filter {
-  width: 220px;
 }
 
 .album-file-crumbs {

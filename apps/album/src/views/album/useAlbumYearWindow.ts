@@ -24,14 +24,12 @@ export interface UseAlbumYearWindowOptions {
   loadedYearKeys: Ref<string[]>;
   yearAxis: ComputedRef<AlbumAxisYear[]>;
   dayLayout: ComputedRef<AlbumDayLayout>;
-  /** 全库筛选列表；灯箱退出定位用 */
+  /** 全库排序列表；灯箱退出定位用 */
   catalogFiles: ComputedRef<MediaFile[]>;
   displayFiles: ComputedRef<MediaFile[]>;
   scrollEl: Ref<HTMLElement | null>;
   scrollTop: Ref<number>;
   viewportHeight: Ref<number>;
-  /** 图库筛选变化时重置窗口；null=全部图库 */
-  libraryFilter: Ref<string | null>;
   /** 改拍摄时间 / 灯箱 / 重复清理打开时忽略年份快捷键 */
   captureRewriteOpen: Ref<boolean>;
   viewerOpen: Ref<boolean> | ComputedRef<boolean>;
@@ -54,7 +52,6 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
     scrollEl,
     scrollTop,
     viewportHeight,
-    libraryFilter,
     captureRewriteOpen,
     viewerOpen,
     duplicateModalOpen,
@@ -73,7 +70,7 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
     });
   }
 
-  /** 只挂最新一年；不滚屏（筛图库、轴变化等） */
+  /** 只挂最新一年；不滚屏（轴变化等） */
   function resetYearWindowToLatest() {
     const latest = pickLatestYearKey(yearAxis.value);
     loadedYearKeys.value = latest ? [latest] : [];
@@ -230,10 +227,6 @@ export function useAlbumYearWindow(options: UseAlbumYearWindowOptions) {
     event.preventDefault();
     focusYear(next.key);
   }
-
-  watch(libraryFilter, () => {
-    resetYearWindowToLatest();
-  });
 
   /** 目录或元数据变化导致年份表变了时，丢掉已不存在的挂载年 */
   watch(yearAxis, years => {

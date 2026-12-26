@@ -1,5 +1,5 @@
 //! Apple ID 密码凭据存取（按账号分槽）
-//! 职责：优先 OS keyring；不可用时回退 `icloud-sync-password.{stem}.local`
+//! 职责：优先 OS keyring，成功时不保留明文；仅钥匙串不可用时回退 `icloud-sync-password.{stem}.local`
 //! 适用：「记住我」且登录成功后写入；旧版单槽密码不迁移，用户重新登录即可
 
 use std::fs;
@@ -55,17 +55,55 @@ fn write_fallback_file(path: &PathBuf, password: &str) -> Result<(), String> {
   }
 }
 
+/// 钥匙串读取结果：区分「确实没有」与「钥匙串不可用」，后者不能据此删回退文件
+enum KeyringRead {
+  Found(String),
+  Missing,
+  Unavailable(String),
+}
+
+fn read_keyring(user: &str) -> KeyringRead {
+  let entry = match entry_for_user(user) {
+    Ok(entry) => entry,
+    Err(e) => return KeyringRead::Unavailable(e),
+  };
+  match entry.get_password() {
+    Ok(p) if !p.is_empty() => KeyringRead::Found(p),
+    Ok(_) | Err(keyring::Error::NoEntry) => KeyringRead::Missing,
+    Err(e) => KeyringRead::Unavailable(format!("{e}")),
+  }
+}
+
+fn remove_fallback_file(path: &PathBuf) {
+  if !path.exists() {
+    return;
+  }
+  if let Err(e) = write_fallback_file(path, "") {
+    log::warn!("清理本地密码回退文件失败: {e}");
+  }
+}
+
 fn get_password_for_user(_app: &AppHandle, user: &str, fallback: &PathBuf) -> Result<Option<String>, String> {
-  match entry_for_user(user) {
-    Ok(entry) => match entry.get_password() {
-      Ok(p) if !p.is_empty() => return Ok(Some(p)),
-      Ok(_) | Err(keyring::Error::NoEntry) => {}
-      Err(e) => {
-        log::warn!("keyring 读取失败，尝试回退文件: {e}");
+  match read_keyring(user) {
+    KeyringRead::Found(p) => {
+      // 旧版本无论钥匙串是否成功都会写明文回退；确认钥匙串可读后再删
+      remove_fallback_file(fallback);
+      return Ok(Some(p));
+    }
+    KeyringRead::Missing => {
+      // 钥匙串可用但没有该项：若只剩旧回退文件，迁入钥匙串成功后再删明文
+      let Some(pw) = read_fallback_file(fallback)? else {
+        return Ok(None);
+      };
+      if let Ok(entry) = entry_for_user(user) {
+        if entry.set_password(&pw).is_ok() && matches!(read_keyring(user), KeyringRead::Found(ref p) if *p == pw) {
+          remove_fallback_file(fallback);
+        }
       }
-    },
-    Err(e) => {
-      log::warn!("打开 keyring 失败，尝试回退文件: {e}");
+      return Ok(Some(pw));
+    }
+    KeyringRead::Unavailable(e) => {
+      log::warn!("keyring 读取失败，尝试回退文件: {e}");
     }
   }
   read_fallback_file(fallback)
@@ -73,44 +111,55 @@ fn get_password_for_user(_app: &AppHandle, user: &str, fallback: &PathBuf) -> Re
 
 fn set_password_for_user(app: &AppHandle, user: &str, fallback: &PathBuf, password: &str) -> Result<(), String> {
   let password = password.trim();
-  let mut keyring_err: Option<String> = None;
 
-  match entry_for_user(user) {
-    Ok(entry) => {
-      let kr = if password.is_empty() {
-        match entry.delete_credential() {
-          Ok(()) => Ok(()),
-          Err(keyring::Error::NoEntry) => Ok(()),
-          Err(e) => Err(format!("删除 Apple ID 密码失败: {e}")),
-        }
-      } else {
-        entry
-          .set_password(password)
-          .map_err(|e| format!("写入 Apple ID 密码失败: {e}"))
-      };
-      if let Err(e) = kr {
-        keyring_err = Some(e);
-      }
+  if password.is_empty() {
+    // 清空：钥匙串与回退文件两边都删
+    let mut keyring_err: Option<String> = None;
+    match entry_for_user(user) {
+      Ok(entry) => match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => {}
+        Err(e) => keyring_err = Some(format!("删除 Apple ID 密码失败: {e}")),
+      },
+      Err(e) => keyring_err = Some(e),
     }
-    Err(e) => {
-      keyring_err = Some(e);
+    write_fallback_file(fallback, "")?;
+    if get_password_for_user(app, user, fallback)?.is_some() {
+      let hint = keyring_err
+        .map(|e| format!("（钥匙串: {e}）"))
+        .unwrap_or_default();
+      return Err(format!("清空密码后仍能读到旧值{hint}"));
     }
+    return Ok(());
   }
 
-  write_fallback_file(fallback, password)?;
+  let keyring_err: Option<String> = match entry_for_user(user) {
+    Ok(entry) => entry
+      .set_password(password)
+      .err()
+      .map(|e| format!("写入 Apple ID 密码失败: {e}")),
+    Err(e) => Some(e),
+  };
+
+  // 只有回读确认钥匙串里就是这个密码，才不保留明文回退；否则写回退文件兜底
+  let keyring_holds = keyring_err.is_none()
+    && matches!(read_keyring(user), KeyringRead::Found(ref p) if p == password);
+  if keyring_holds {
+    write_fallback_file(fallback, "")?;
+  } else {
+    write_fallback_file(fallback, password)?;
+  }
 
   let stored = get_password_for_user(app, user, fallback)?;
-  if password.is_empty() {
-    if stored.is_some() {
-      return Err("清空密码后仍能读到旧值".into());
-    }
-  } else if stored.as_deref() != Some(password) {
+  if stored.as_deref() != Some(password) {
     let hint = keyring_err
       .map(|e| format!("（钥匙串: {e}）"))
       .unwrap_or_default();
     return Err(format!("密码写入后无法读回{hint}"));
-  } else if let Some(e) = keyring_err {
-    log::warn!("密码已写入回退文件，钥匙串不可用: {e}");
+  }
+  if !keyring_holds {
+    if let Some(e) = keyring_err {
+      log::warn!("密码已写入回退文件，钥匙串不可用: {e}");
+    }
   }
 
   Ok(())
@@ -164,4 +213,30 @@ pub fn set_password(app: &AppHandle, apple_id: &str, password: &str) -> Result<(
 /// 删除某账号密码槽（取消「记住我」时）
 pub fn delete_password(app: &AppHandle, apple_id: &str) -> Result<(), String> {
   set_password(app, apple_id, "")
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn temp_fallback(tag: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .expect("time")
+      .as_nanos();
+    std::env::temp_dir().join(format!("keyring_fallback_{tag}_{nanos}.local"))
+  }
+
+  #[test]
+  fn fallback_file_roundtrip_and_clear() {
+    let path = temp_fallback("roundtrip");
+    assert_eq!(read_fallback_file(&path).expect("read missing"), None);
+    write_fallback_file(&path, "pw-1").expect("write");
+    assert_eq!(read_fallback_file(&path).expect("read").as_deref(), Some("pw-1"));
+    // 清空（写入空串）会删除回退文件
+    write_fallback_file(&path, "").expect("clear");
+    assert!(!path.exists());
+    remove_fallback_file(&path);
+    assert_eq!(read_fallback_file(&path).expect("read cleared"), None);
+  }
 }

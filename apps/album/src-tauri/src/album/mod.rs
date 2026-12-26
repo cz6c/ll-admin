@@ -35,7 +35,7 @@ use thumb_ingress::ThumbPending;
 use watcher::start_watching;
 
 use fs_delete::{
-  collect_derived_cache_paths, purge_derived_cache_paths, trash_original_file,
+  collect_derived_cache_paths, is_within_any_root, purge_derived_cache_paths, trash_original_file,
 };
 
 /// 相册运行时状态：扫描取消令牌、文件监听器、后台缩略图任务句柄、写副作用世代
@@ -76,6 +76,20 @@ pub async fn album_get_settings(app: AppHandle) -> Result<AlbumSettings, String>
     .map_err(|e| format!("任务失败: {e}"))?
 }
 
+/// 把当前相册根目录加入资源协议允许范围（相册根可配置在任意磁盘，静态 scope 写不全）
+pub(crate) fn allow_asset_album_root(app: &AppHandle) {
+  use tauri::Manager;
+  let root = settings::load_settings(app)
+    .map(|s| s.root_dir.trim().to_string())
+    .unwrap_or_default();
+  if root.is_empty() {
+    return;
+  }
+  if let Err(e) = app.asset_protocol_scope().allow_directory(&root, true) {
+    log::warn!("album: 资源协议放行相册目录失败 {root}: {e}");
+  }
+}
+
 /// 保存相册设置
 #[tauri::command]
 pub async fn album_save_settings(
@@ -84,6 +98,7 @@ pub async fn album_save_settings(
   settings: AlbumSettings,
 ) -> Result<(), String> {
   // rootDir 变化时强制下次 scan 走全量 discover（不跟 dirty 绑定）
+  let app_for_scope = app.clone();
   let root_changed = tokio::task::spawn_blocking(move || {
     let root_changed = settings::load_settings(&app)
       .map(|old| old.root_dir != settings.root_dir)
@@ -105,6 +120,7 @@ pub async fn album_save_settings(
       guard.last_root.clear();
     }
   }
+  allow_asset_album_root(&app_for_scope);
   Ok(())
 }
 
@@ -343,8 +359,27 @@ pub async fn album_delete_local(
   }
   let deleted = tokio::task::spawn_blocking(move || {
     let album_data_dir = album_dir(&app)?;
+    // 允许范围：相册根目录（同步落盘目录 {albumRoot}/iCloudSync 在其下）
+    let album_root = settings::load_settings(&app)?.root_dir.trim().to_string();
+    if album_root.is_empty() {
+      return Err("尚未设置相册目录，无法删除本地文件".into());
+    }
+    let allowed_roots = vec![std::path::PathBuf::from(&album_root)];
+    let app_data = cache_dirs::app_data_from_album_dir(&album_data_dir);
+    let cache_roots = vec![
+      cache_dirs::thumbs_dir(app_data),
+      cache_dirs::preview_cache_dir(app_data),
+    ];
     let mut deleted = 0u32;
     let conn = db::open_db(&album_data_dir)?;
+
+    // 先整体校验，任一路径越界则一个都不删
+    for path in paths.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+      if !is_within_any_root(std::path::Path::new(path), &allowed_roots) {
+        log::warn!("album: 拒绝删除相册目录之外的路径: {path}");
+        return Err(format!("只能删除相册目录内的文件: {path}"));
+      }
+    }
 
     for path in paths {
       let path = path.trim();
@@ -357,7 +392,12 @@ pub async fn album_delete_local(
       let mut originals: Vec<std::path::PathBuf> = vec![std::path::PathBuf::from(path)];
       let video_path = video.filter(|s| !s.is_empty() && s != path);
       if let Some(ref v) = video_path {
-        originals.push(std::path::PathBuf::from(v));
+        // 索引里的配对 mov 若不在相册目录内，不移入回收站
+        if is_within_any_root(std::path::Path::new(v), &allowed_roots) {
+          originals.push(std::path::PathBuf::from(v));
+        } else {
+          log::warn!("album: 跳过相册目录之外的实况配对文件: {v}");
+        }
       }
 
       let caches = collect_derived_cache_paths(
@@ -372,6 +412,17 @@ pub async fn album_delete_local(
       for p in &originals {
         trash_original_file(p)?;
       }
+      // 派生缓存只允许永久删除缩略图/预览缓存目录里的文件，避免索引里的异常路径误删原件
+      let caches: Vec<std::path::PathBuf> = caches
+        .into_iter()
+        .filter(|c| {
+          let ok = is_within_any_root(c, &cache_roots);
+          if !ok {
+            log::warn!("album: 跳过缓存目录之外的派生路径: {}", c.display());
+          }
+          ok
+        })
+        .collect();
       purge_derived_cache_paths(&caches);
 
       if db::delete_media_by_path(&conn, path)? {

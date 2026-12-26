@@ -782,6 +782,35 @@ fn fetch_catalog(
   })
 }
 
+/// 刷新目录后的磁盘对账入口：相册库存在时一并补相册表；对账失败不影响目录刷新结果
+fn reconcile_disk_after_catalog(
+  app: &AppHandle,
+  conn: &rusqlite::Connection,
+  apple_id: &str,
+  output_dir: &str,
+) -> Result<u32, String> {
+  use tauri::Manager;
+  let media = app
+    .path()
+    .app_data_dir()
+    .ok()
+    .map(|base| base.join("album"))
+    .filter(|dir| dir.join("media.db").is_file())
+    .and_then(|dir| match crate::album::db::open_db(&dir) {
+      Ok(c) => Some(c),
+      Err(e) => {
+        log::warn!("icloud disk reconcile: open media.db failed: {e}");
+        None
+      }
+    });
+  super::disk_reconcile::reconcile_downloaded_files_after_catalog(
+    conn,
+    media.as_ref(),
+    apple_id,
+    output_dir,
+  )
+}
+
 fn emit_cloud_state_changed(app: &AppHandle) {
   let _ = app.emit(CLOUD_STATE_CHANGED_EVENT, ());
 }
@@ -852,6 +881,16 @@ fn persist_catalog_delta(
     log::info!(
       "icloud catalog job {job_id}: shared contributor skip policy marked {skipped} rows"
     );
+  }
+  // 目录落库后对账：磁盘上仍在的已下载文件认回同步表，并按列补回相册表身份字段
+  if let Some(dir) = output_dir {
+    match reconcile_disk_after_catalog(app, conn, apple_id, dir) {
+      Ok(n) if n > 0 => {
+        log::info!("icloud catalog job {job_id}: disk reconcile matched {n} downloaded asset parts")
+      }
+      Ok(_) => {}
+      Err(e) => log::warn!("icloud catalog job {job_id}: disk reconcile failed: {e}"),
+    }
   }
   if enqueue {
     let extra = enqueue_outstanding_for_full_sync(conn, job_id, apple_id)?;

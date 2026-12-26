@@ -2,7 +2,7 @@
 //! 职责：机器码采集、向授权服务激活/校验、license.token 与校验元数据读写
 //! 适用：云相册备份助手一机一码
 //! @note 激活与校验 HTTP 走 Rust reqwest，避开 WebView fetch 的 CORS/CSP/COEP
-//! @note 每次进程启动校验一次，结果含断网宽限写入进程缓存；切页复用缓存。断网时 14 天宽限，升级后首次无校验记录且断网则放行
+//! @note 每次进程启动校验一次，结果含断网宽限写入进程缓存；切页复用缓存。断网时 14 天宽限；从未成功校验过的本地 token 断网时不放行
 
 use std::fs;
 use std::path::PathBuf;
@@ -170,8 +170,8 @@ pub fn is_activated_for_float(app: &AppHandle) -> bool {
     return false;
   }
   match read_meta(app).last_verified_at {
-    // 与 offline_state 一致：尚无成功校验记录时放行；否则看 14 天宽限
-    None => true,
+    // 与 offline_state 一致：尚无成功校验记录时不放行；否则看 14 天宽限
+    None => false,
     Some(at) => now_unix().saturating_sub(at) <= OFFLINE_GRACE_SECS,
   }
 }
@@ -355,13 +355,14 @@ fn offline_state(machine_id: String, token: &str, meta: &LicenseMeta) -> License
   let tail = token_tail_of(token);
   let tier = normalize_tier(Some(meta.tier.as_str()));
   match meta.last_verified_at {
+    // 从未成功向服务端校验过的本地 token 不放行，避免伪造的本地凭证离线绕过
     None => LicenseState {
-      activated: true,
+      activated: false,
       machine_id,
       token_tail: tail,
       user_id: meta.user_id,
       has_token: true,
-      block_reason: String::new(),
+      block_reason: "授权尚未通过服务端校验，请联网后重试".into(),
       tier,
     },
     Some(at) if now_unix().saturating_sub(at) <= OFFLINE_GRACE_SECS => LicenseState {
@@ -567,22 +568,6 @@ pub async fn license_activate(app: AppHandle, code: String) -> Result<String, St
 }
 
 #[tauri::command]
-pub async fn license_save_token(app: AppHandle, token: String) -> Result<(), String> {
-  tokio::task::spawn_blocking(move || {
-    let t = token.trim();
-    if t.is_empty() {
-      return Err("下发码为空".into());
-    }
-    write_token(&app, t)?;
-    invalidate_verify_cache();
-    log::info!("license: token saved");
-    Ok(())
-  })
-  .await
-  .map_err(|e| format!("后台任务失败: {e}"))?
-}
-
-#[tauri::command]
 pub async fn license_clear_token(app: AppHandle) -> Result<(), String> {
   tokio::task::spawn_blocking(move || {
     let path = token_path(&app)?;
@@ -600,6 +585,40 @@ pub async fn license_clear_token(app: AppHandle) -> Result<(), String> {
 
 #[cfg(all(test, windows))]
 mod tests {
+  fn meta_with(last_verified_at: Option<i64>) -> super::LicenseMeta {
+    super::LicenseMeta {
+      user_id: Some(1),
+      last_verified_at,
+      tier: "standard".into(),
+    }
+  }
+
+  #[test]
+  fn offline_without_successful_verify_is_not_activated() {
+    let state = super::offline_state("m".into(), "token-12345678", &meta_with(None));
+    assert!(!state.activated);
+    assert!(state.has_token);
+  }
+
+  #[test]
+  fn offline_within_14_day_grace_stays_activated() {
+    let now = super::now_unix();
+    let recent = super::offline_state("m".into(), "token-12345678", &meta_with(Some(now - 3600)));
+    assert!(recent.activated);
+    let edge = super::offline_state(
+      "m".into(),
+      "token-12345678",
+      &meta_with(Some(now - super::OFFLINE_GRACE_SECS + 60)),
+    );
+    assert!(edge.activated);
+    let expired = super::offline_state(
+      "m".into(),
+      "token-12345678",
+      &meta_with(Some(now - super::OFFLINE_GRACE_SECS - 60)),
+    );
+    assert!(!expired.activated);
+  }
+
   #[test]
   fn machine_guid_readable_from_registry() {
     let guid = super::read_windows_machine_guid().expect("MachineGuid");

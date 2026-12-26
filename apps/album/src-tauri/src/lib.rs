@@ -75,7 +75,6 @@ pub fn run() {
       app_settings::app_settings_save,
       license::license_get_state,
       license::license_activate,
-      license::license_save_token,
       license::license_clear_token,
       diag::diag_export,
       diag::diag_write,
@@ -133,6 +132,9 @@ pub fn run() {
       );
 
       let handle = app.handle();
+
+      // 资源协议静态只放行应用数据目录（缩略图、预览、播放代理）；相册根由用户自选，运行时再放行
+      album::allow_asset_album_root(handle);
 
       // 托盘菜单只留退出；点图标左键仍聚焦主窗。应用内入口由前端提供
       let tray_quit = MenuItem::with_id(handle, "tray_quit", "退出", true, None::<&str>)?;

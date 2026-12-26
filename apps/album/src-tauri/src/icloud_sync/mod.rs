@@ -11,6 +11,7 @@ mod catalog_diff;
 pub mod cloud_assets;
 pub mod cloud_delete;
 mod db;
+mod disk_reconcile;
 pub(crate) mod job_mem;
 mod keyring_store;
 pub(crate) mod media_protocol;

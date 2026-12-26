@@ -168,6 +168,71 @@ pub fn clear_preview_cache_files(album_data_dir: &Path) -> Result<u64, String> {
   cache_dirs::clear_preview_cache_dir(&preview_cache_dir_for(album_data_dir))
 }
 
+/// 去掉 Windows verbatim 前缀（`\?C:` / `\?UNCservershare`），便于比较
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+  let s = path.to_string_lossy().into_owned();
+  if let Some(rest) = s.strip_prefix(r"\?UNC") {
+    return PathBuf::from(format!(r"\{rest}"));
+  }
+  if let Some(rest) = s.strip_prefix(r"\?") {
+    return PathBuf::from(rest);
+  }
+  path
+}
+
+/// 解析为可比较的绝对路径：存在时取真实路径（解开符号链接/junction）；
+/// 不存在时解析最近的已存在祖先再拼回剩余部分，剩余部分里的 `..` 按词法折叠
+fn resolve_for_compare(path: &Path) -> Option<PathBuf> {
+  if !path.is_absolute() {
+    return None;
+  }
+  let mut probe = path.to_path_buf();
+  let mut tail: Vec<std::ffi::OsString> = Vec::new();
+  loop {
+    if let Ok(real) = std::fs::canonicalize(&probe) {
+      let mut out = strip_verbatim(real);
+      for part in tail.iter().rev() {
+        if part == ".." {
+          out.pop();
+        } else if part != "." {
+          out.push(part);
+        }
+      }
+      return Some(out);
+    }
+    let name = probe.file_name()?.to_os_string();
+    if !probe.pop() {
+      return None;
+    }
+    tail.push(name);
+  }
+}
+
+fn compare_key(path: &Path) -> String {
+  let s = path.to_string_lossy().replace('/', "\\");
+  let s = s.trim_end_matches('\\').to_string();
+  if cfg!(windows) {
+    s.to_lowercase()
+  } else {
+    s
+  }
+}
+
+/// `path` 是否位于任一 `roots` 目录之内（不含根本身）；相对路径、含 `..` 逃逸、大小写与分隔符差异都已处理
+pub fn is_within_any_root(path: &Path, roots: &[PathBuf]) -> bool {
+  let Some(target) = resolve_for_compare(path) else {
+    return false;
+  };
+  let target = compare_key(&target);
+  roots.iter().any(|root| {
+    let Some(root) = resolve_for_compare(root) else {
+      return false;
+    };
+    let root = compare_key(&root);
+    !root.is_empty() && target.starts_with(&format!("{root}\\"))
+  })
+}
+
 #[cfg(windows)]
 fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
   use std::os::windows::ffi::OsStrExt;
@@ -213,6 +278,43 @@ fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn within_root_handles_case_separators_and_parent_escape() {
+    let nanos = SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .expect("time")
+      .as_nanos();
+    let base = std::env::temp_dir().join(format!("album_within_root_{nanos}"));
+    let root = base.join("Album");
+    std::fs::create_dir_all(root.join("iCloudSync")).expect("root");
+    std::fs::create_dir_all(base.join("AlbumOther")).expect("sibling");
+    let inside = root.join("iCloudSync").join("a.jpg");
+    std::fs::write(&inside, b"x").expect("write");
+    let outside = base.join("secret.txt");
+    std::fs::write(&outside, b"x").expect("write");
+    let roots = vec![root.clone()];
+
+    assert!(is_within_any_root(&inside, &roots));
+    // 尚不存在的文件也按所在目录判断
+    assert!(is_within_any_root(&root.join("missing").join("b.jpg"), &roots));
+    if cfg!(windows) {
+      let mixed = inside.to_string_lossy().replace('\\', "/").to_uppercase();
+      assert!(is_within_any_root(Path::new(&mixed), &roots));
+    }
+    // `..` 逃逸到根外
+    let escape = root.join("..").join("secret.txt");
+    assert!(!is_within_any_root(&escape, &roots));
+    let escape_missing = root.join("missing").join("..").join("..").join("secret.txt");
+    assert!(!is_within_any_root(&escape_missing, &roots));
+    // 同前缀的兄弟目录不算在内
+    assert!(!is_within_any_root(&base.join("AlbumOther").join("c.jpg"), &roots));
+    assert!(!is_within_any_root(&outside, &roots));
+    assert!(!is_within_any_root(&root, &roots));
+    assert!(!is_within_any_root(Path::new("relative/a.jpg"), &roots));
+    assert!(!is_within_any_root(&inside, &[]));
+    let _ = std::fs::remove_dir_all(&base);
+  }
+
   use super::*;
   use std::time::{SystemTime, UNIX_EPOCH};
 

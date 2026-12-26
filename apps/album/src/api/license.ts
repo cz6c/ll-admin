@@ -34,11 +34,6 @@ export function getLicenseState(force = false) {
   return invoke<LicenseState>("license_get_state", { force });
 }
 
-/** 落盘服务端下发的唯一码 */
-export function saveLicenseToken(token: string) {
-  return invoke<void>("license_save_token", { token });
-}
-
 /** 清除本地下发码（回到激活页） */
 export function clearLicenseToken() {
   return invoke<void>("license_clear_token");

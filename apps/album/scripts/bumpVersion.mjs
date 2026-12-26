@@ -1,6 +1,6 @@
 /**
  * CS 正式打包前的版本号 patch +1
- * 职责：以 tauri.conf.json 为准升 patch，并同步到 package.json
+ * 职责：以 tauri.conf.json 为准升 patch，并同步到 package.json 与 src-tauri/Cargo.toml
  * 适用：仅 cs:build；同版本重打用 cs:build:rebuild，不要调用本脚本
  */
 import fs from "node:fs";
@@ -12,6 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const adminRoot = path.resolve(__dirname, "..");
 const tauriConfPath = path.join(adminRoot, "src-tauri", "tauri.conf.json");
 const packageJsonPath = path.join(adminRoot, "package.json");
+const cargoTomlPath = path.join(adminRoot, "src-tauri", "Cargo.toml");
 const dryRun = process.argv.includes("--dry-run");
 
 /**
@@ -51,6 +52,14 @@ function main() {
   tauriConf.version = next;
   packageJson.version = next;
 
+  // 只改 [package] 段的 version，保留 Cargo.toml 原有换行
+  const cargoToml = fs.readFileSync(cargoTomlPath, "utf8");
+  const cargoVersionRe = /^(\uFEFF?\[package\]\r?\n(?:(?!\[)[^\r\n]*\r?\n)*?version\s*=\s*")([^"]*)(")/m;
+  if (!cargoVersionRe.test(cargoToml)) {
+    throw new Error("Cargo.toml [package] 缺少 version");
+  }
+  const nextCargoToml = cargoToml.replace(cargoVersionRe, `$1${next}$3`);
+
   console.log(`[bumpVersion] ${current} → ${next}`);
   if (dryRun) {
     console.log("[bumpVersion] dry-run，未写入文件");
@@ -59,6 +68,7 @@ function main() {
 
   fs.writeFileSync(tauriConfPath, `${JSON.stringify(tauriConf, null, 2)}\n`, "utf8");
   fs.writeFileSync(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8");
+  fs.writeFileSync(cargoTomlPath, nextCargoToml, "utf8");
 }
 
 main();

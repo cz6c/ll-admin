@@ -984,12 +984,7 @@ onDeactivated(() => {
         </div>
         <a-space v-if="isLoggedIn">
           <a-button @click="syncSettingsOpen = true">同步设置</a-button>
-          <a-button type="default" @click="goLocalAlbum">
-            <template #icon>
-              <CcIconifyIcon icon="ant-design:folder-open-outlined" width="16px" height="16px" />
-            </template>
-            浏览照片
-          </a-button>
+          <a-button type="default" @click="goLocalAlbum">浏览照片</a-button>
         </a-space>
       </header>
 

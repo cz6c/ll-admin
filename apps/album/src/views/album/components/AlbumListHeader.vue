@@ -76,12 +76,7 @@ function onBatchMenuClick(info: { key: string | number }) {
     </nav>
     <span class="album-stats" :title="albumStatsText">{{ albumStatsText }}</span>
     <div class="album-toolbar-actions">
-      <a-button type="default" title="返回 iCloud" @click="emit('goIcloud')">
-        <template #icon>
-          <CcIconifyIcon icon="mdi:cloud-outline" width="16px" height="16px" />
-        </template>
-        iCloud
-      </a-button>
+      <a-button type="default" @click="emit('goIcloud')"> 返回iCloud </a-button>
       <a-button shape="circle" :title="viewModeToggleTitle" @click="emit('toggleView')">
         <template #icon>
           <CcIconifyIcon :icon="viewModeToggleIcon" width="16px" height="16px" />

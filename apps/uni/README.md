@@ -32,6 +32,6 @@ pnpm build:uni:mp
 ## 说明
 
 - `src/manifest.json`、`src/pages.json` 由 `scripts/create-base-files.js` 在 `prepare` / `predev` 时自动生成。
-- 当前 API 指向 `laf.run`，见 `env/.env` 中 `VITE_SERVER_BASEURL`。
-- Cursor 规则：根目录 [`.cursor/rules/vue-uni.mdc`](../../.cursor/rules/vue-uni.mdc)。
+- 当前 API 指向 `@apps/server`，见 `env/.env` 中 `VITE_SERVER_BASEURL`（本地默认 `http://127.0.0.1:6060`）。
+- 项目规范：[docs/uni.md](docs/uni.md)。
 - VSCode 配置见 `.vscode/`。

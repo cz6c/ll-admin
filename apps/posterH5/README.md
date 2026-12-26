@@ -31,3 +31,5 @@ pnpm build:posterH5
 
 需 `@apps/server` 免登：`POST /posterEdit/extractText`（只返回文字框，不擦除）。  
 白名单见 `apps/server/src/config/dev.yml`。
+
+项目规范：[docs/posterH5.md](docs/posterH5.md)。

@@ -183,14 +183,13 @@ apps/admin/
 - token 过期后页面不断重定向
 - 菜单 `component` 字符串与视图文件路径不一致
 
-## 15. 桌面端（Tauri）说明
+## 15. 与桌面相册的边界
 
-`admin` 除了浏览器模式（`bs:*`），还支持 Tauri 桌面打包（`cs:*`）。
+`@apps/admin` 是纯 Web 管理后台，不含 Tauri / Rust。
 
-- 日常页面开发用 `pnpm dev:admin` / `bs:*` 即可
-- 桌面调试：`pnpm --filter @apps/admin cs:dev`（需本机 Rust + WebView2）
-- 桌面生产包：`pnpm --filter @apps/admin cs:build`（Windows x64 NSIS）
-- 壳代码在 `apps/admin/src-tauri/`；业务代码仍在 `src/`
+- 日常页面开发用 `pnpm dev:admin`
+- 云相册桌面端在 `@apps/album`：`pnpm dev:album`，壳代码在 `apps/album/src-tauri/`
+- 规范见 `apps/album/docs/`
 
 ## 16. 页面开发建议
 

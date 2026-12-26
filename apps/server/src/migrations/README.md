@@ -45,7 +45,7 @@ $ pnpm run migration:revert:prod
 
 - **一个业务需求尽量对应一个 migration**，避免混入无关变更
 - **功能开发中只改 Entity；收口后先问用户，得到明确同意再 `migration:generate` / 落盘**；Agent 禁止未经同意主动新建迁移文件
-- 新业务表对照 `sys_dept` Entity 样板（见 `.cursor/rules/nestjs-server.mdc`）
+- 新业务表对照 `sys_dept` Entity 样板（见 `apps/server/docs/server.md`）
 - 二级索引按慢查询按需添加，勿盲加
 - 不要手改已在生产执行过的 migration，新增下一条 migration 修复
 - 提交前建议本地验证一遍：`migration:run -> migration:revert -> migration:run`
@@ -76,4 +76,4 @@ $ pnpm run migration:revert:prod
 - **全新环境**：导入 `db/init.sql` 一次性初始化。
 - **已有环境**：只跑 `migration:run` / `migration:run:prod`，禁止用 init 覆盖冲库。
 - **Entity 或表结构一改**：必须同步 `init.sql` 终态，不能等 migration 生成后再补。
-- 细则与交付硬门禁见 `.cursor/rules/nestjs-server.mdc`「库表部署约定」。
+- 细则与交付硬门禁见 `apps/server/docs/server.md`「库表部署约定」。

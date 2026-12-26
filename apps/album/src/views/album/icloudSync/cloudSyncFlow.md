@@ -338,7 +338,7 @@ icloud catalog delta job {id}: added=… modified=… meta_refresh=… unchanged
 | 同步中无法删云/刷新 | 预期；等 pause/done/cancel 后再操作 |
 | 移除成功但列表仍有项 | 预期：态为「已移除」，非从列表消失；旁标「本地仍在/本地已无」反映 dest 是否还在盘上 |
 
-调试：`pnpm run cs:dev` · `cargo test --lib icloud_sync` · 改 `src-tauri` 后 **`cargo check` 须 0 warnings**（见 `.cursor/rules/rust-tauri.mdc`）
+调试：`pnpm run cs:dev` · `cargo test --lib icloud_sync` · 改 `src-tauri` 后 **`cargo check` 须 0 warnings**（见 `apps/album/docs/rustTauri.md`）
 
 ### 在线预览（列表灯箱）
 

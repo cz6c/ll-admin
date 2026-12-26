@@ -6,6 +6,8 @@ export default defineConfig({
   lang: "zh-CN",
   lastUpdated: true,
   cleanUrls: true,
+  // 项目规范放在 docs/，不进入文档站路由
+  srcExclude: ["docs/**"],
   themeConfig: {
     siteTitle: "ll-admin Docs",
     nav: [

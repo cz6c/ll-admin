@@ -532,8 +532,30 @@ let unbindScanListeners: (() => void) | undefined;
 /** 首次挂载完成前，onActivated 不重复扫（keep-alive 首次进入会先 mounted 再 activated） */
 const albumPageReady = ref(false);
 
-/** 年份快捷键仅图库模式 */
+/** Esc 交给已打开的灯箱、弹窗、下拉或输入控件，不退出勾选状态 */
+function shouldIgnoreEscapeKey(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.isComposing) return true;
+  if (viewerState.value || captureRewriteOpen.value || duplicateModalOpen.value) return true;
+  const el = event.target;
+  if (el instanceof HTMLElement && el.closest("input, textarea, select, [contenteditable='true'], .ant-modal, .ant-drawer")) return true;
+  // 确认框、右键菜单等浮层打开时，Esc 先关它们
+  const overlays = document.querySelectorAll<HTMLElement>(
+    ".ant-modal-wrap, .ant-dropdown:not(.ant-dropdown-hidden), .ant-picker-dropdown:not(.ant-picker-dropdown-hidden), .ant-select-dropdown:not(.ant-select-dropdown-hidden)"
+  );
+  for (const overlay of Array.from(overlays)) {
+    if (window.getComputedStyle(overlay).display !== "none") return true;
+  }
+  return false;
+}
+
+/** 勾选状态（批量删除 / 修改拍摄时间）下按 Esc 等同点工具栏「取消」；年份快捷键仅图库模式 */
 function onAlbumKey(event: KeyboardEvent) {
+  if (event.key === "Escape") {
+    if (!intent.value || shouldIgnoreEscapeKey(event)) return;
+    event.preventDefault();
+    exitIntent();
+    return;
+  }
   if (viewMode.value !== "gallery") return;
   onAlbumYearKey(event);
 }

@@ -225,6 +225,56 @@ function endDrag() {
   dragPointerId = null;
 }
 
+/** 双击放大的目标倍率 */
+const DOUBLE_CLICK_SCALE = 2;
+
+/**
+ * 以舞台内某点（相对舞台中心的屏幕坐标）为锚点缩放到 nextScale，使该点下的图像位置不动。
+ * 布局尺寸按倍率放大、围绕中心生长，平移是屏幕像素；有旋转时先把偏移换回未旋转坐标。
+ */
+function applyScaleAt(nextScale: number, sx: number, sy: number) {
+  const clamped = clampScale(nextScale);
+  const prev = scale.value;
+  if (Math.abs(clamped - prev) < 0.001) return;
+  if (clamped <= props.minScale) {
+    applyScale(clamped, true);
+    return;
+  }
+  const rad = (rotation.value * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  // 锚点相对图像中心的屏幕偏移，反旋转后除以旧倍率得到图像坐标
+  const dx = sx - translateX.value;
+  const dy = sy - translateY.value;
+  const ix = (dx * cos + dy * sin) / prev;
+  const iy = (-dx * sin + dy * cos) / prev;
+  transitionEnabled.value = true;
+  scale.value = clamped;
+  translateX.value = sx - (ix * cos - iy * sin) * clamped;
+  translateY.value = sy - (ix * sin + iy * cos) * clamped;
+}
+
+/**
+ * 双击：1 倍时以双击位置为中心放大到 2 倍；已放大时还原到 1 倍并清掉平移
+ * @note 复用 scale / translate 状态，与滚轮、工具栏缩放一致；lockTransform 时不响应
+ */
+function onDoubleClick(event: MouseEvent) {
+  if (props.lockTransform) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (scale.value > props.minScale + 0.001) {
+    applyScale(props.minScale, true);
+    return;
+  }
+  const stage = stageRef.value;
+  if (!stage) {
+    applyScale(DOUBLE_CLICK_SCALE, true);
+    return;
+  }
+  const rect = stage.getBoundingClientRect();
+  applyScaleAt(DOUBLE_CLICK_SCALE, event.clientX - (rect.left + rect.width / 2), event.clientY - (rect.top + rect.height / 2));
+}
+
 function onWheel(event: WheelEvent) {
   event.preventDefault();
   event.stopPropagation();
@@ -410,6 +460,7 @@ useEventListener(window, "pointercancel", onPointerUp);
         'is-erase-pan': eraseMode && erasePanTool
       }"
       @wheel="onWheel"
+      @dblclick="onDoubleClick"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"

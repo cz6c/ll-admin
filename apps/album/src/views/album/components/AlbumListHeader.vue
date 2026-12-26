@@ -74,7 +74,14 @@ function onBatchMenuClick(info: { key: string | number }) {
         </button>
       </template>
     </nav>
-    <span class="album-stats" :title="albumStatsText">{{ albumStatsText }}</span>
+    <!-- 缩略图进度叠在统计文字的位置上，不占额外高度，出现/消失时不推动下面的宫格或列表 -->
+    <div class="album-stats-slot">
+      <span class="album-stats" :class="{ 'is-covered': thumbsGenerating }" :title="albumStatsText">{{ albumStatsText }}</span>
+      <div v-if="thumbsGenerating" class="thumb-progress-bar" role="status">
+        <span>{{ scanProgressLabel }}</span>
+        <a-progress :percent="scanProgressPercent" size="small" :show-info="false" class="thumb-progress-track" />
+      </div>
+    </div>
     <div class="album-toolbar-actions">
       <a-button type="default" @click="emit('goIcloud')"> 返回iCloud </a-button>
       <a-button shape="circle" :title="viewModeToggleTitle" @click="emit('toggleView')">
@@ -122,11 +129,6 @@ function onBatchMenuClick(info: { key: string | number }) {
       </template>
     </div>
   </div>
-
-  <div v-if="thumbsGenerating" class="thumb-progress-bar">
-    <span>{{ scanProgressLabel }}</span>
-    <a-progress :percent="scanProgressPercent" size="small" :show-info="false" class="thumb-progress-track" />
-  </div>
 </template>
 
 <style scoped lang="scss">
@@ -139,14 +141,28 @@ function onBatchMenuClick(info: { key: string | number }) {
   border-bottom: 1px solid var(--border-color);
 }
 
-.album-stats {
+.album-stats-slot {
+  position: relative;
   flex: 1;
   min-width: 120px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.album-stats {
+  flex: 1;
+  min-width: 0;
   font-size: 14px;
   color: var(--color-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+
+  &.is-covered {
+    visibility: hidden;
+  }
 }
 
 .album-toolbar-actions {
@@ -194,14 +210,17 @@ function onBatchMenuClick(info: { key: string | number }) {
   }
 }
 
+/* 绝对定位铺在统计文字区域，只盖住不可点的统计文字，不遮面包屑和按钮 */
 .thumb-progress-bar {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 12px;
   font-size: 12px;
   color: var(--color-text-secondary);
-  border-bottom: 1px solid var(--border-color);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .thumb-progress-track {

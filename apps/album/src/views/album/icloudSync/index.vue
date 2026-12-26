@@ -856,7 +856,17 @@ watch(cloudStateTick, () => refreshCloudIfVisible({ silent: true }));
 const throttledRefreshOnDownload = useThrottleFn(() => refreshCloudIfVisible({ silent: true }), 1200, true, true);
 watch(downloadProgressTick, throttledRefreshOnDownload);
 
+/** 退出登录前确认；取消则保持登录 */
 async function onLogout() {
+  if (loggingOut.value) return;
+  try {
+    await $feedback.confirm("退出后需要重新登录 Apple ID 才能继续同步。已下载的文件和下载进度会保留。", {
+      title: "退出登录？",
+      okText: "退出"
+    });
+  } catch {
+    return;
+  }
   loggingOut.value = true;
   try {
     await onLogoutAccount();

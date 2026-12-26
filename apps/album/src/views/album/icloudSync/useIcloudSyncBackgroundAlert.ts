@@ -13,7 +13,7 @@ import {
   type IcloudSyncJobStatus,
   type IcloudSyncJobStatusResult
 } from "@/api/icloudSync";
-import { isTauri } from "@/utils/tauri";
+import { isCsMainWindow, isTauri } from "@/utils/tauri";
 import { deliverCsNotify, type CsNotifyKind, type CsNotifyPayload } from "@/utils/csSystemNotify";
 
 /** 同步 UI 已合并进相册页；在该 path 时由页内 FAB/抽屉展示，不重复弹 message */
@@ -84,6 +84,14 @@ export function useIcloudSyncBackgroundNotify() {
     const storedId = readStoredJobId();
     if (storedId == null || status.jobId !== storedId) return;
 
+    // 刷新目录也会把 jobId 写入同一 key，完成态 total 常为 0；不能按下载完成提示
+    if (status.taskType !== "sync") {
+      if (status.status === "done" || status.status === "failed") {
+        clearStoredActiveJobId();
+      }
+      return;
+    }
+
     if (status.status === "done") {
       clearStoredActiveJobId();
     }
@@ -126,7 +134,8 @@ export function useIcloudSyncBackgroundNotify() {
   }
 
   onMounted(async () => {
-    if (!isTauri()) return;
+    // 进度球窗默认失焦，若也监听 job-status，主窗开着刷新仍会弹出系统通知
+    if (!isTauri() || !isCsMainWindow()) return;
     await recoverFromStorage();
 
     unlistenJobStatus = await listen<IcloudSyncJobStatusResult>(ICLOUD_SYNC_JOB_STATUS_EVENT, event => {

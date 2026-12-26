@@ -3,10 +3,12 @@ import nProgress from "nprogress";
 import { message, notification } from "ant-design-vue";
 import { productConfig } from "@/config";
 import { getLicenseState } from "@/api/license";
-import { isTauri } from "@/utils/tauri";
+import { isCsMainWindow, isTauri } from "@/utils/tauri";
 import { diagError, diagInfo } from "@/utils/diag";
 
 const ACTIVATE_PATH = "/license/activate";
+/** 进度球独立窗只渲染该路由；被主窗导航带跑后会露出被裁切的 iCloud 页 */
+const SYNC_FLOAT_PATH = "/sync-float";
 
 /**
  * @description: 创建 通用路由守卫
@@ -17,6 +19,11 @@ function setupCommonGuard(router: Router) {
   const loadedPaths = new Set<string>();
 
   router.beforeEach(async to => {
+    // 附属窗不能跟主窗路由；授权失败也不能把进度球改成激活页
+    if (isTauri() && !isCsMainWindow()) {
+      return to.path === SYNC_FLOAT_PATH ? true : SYNC_FLOAT_PATH;
+    }
+
     to.meta.loaded = loadedPaths.has(to.path);
 
     // 页面加载进度条
